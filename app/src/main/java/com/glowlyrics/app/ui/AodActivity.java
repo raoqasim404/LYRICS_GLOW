@@ -203,7 +203,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         albumWrap.setVisibility(View.GONE);
         LinearLayout.LayoutParams awLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        awLp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(8));
+        awLp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(this, 8));
         albumWrap.setLayoutParams(awLp);
         FrameLayout.LayoutParams atLp = new FrameLayout.LayoutParams(Ui.dp(this, 84), Ui.dp(this, 84));
         atLp.gravity = Gravity.CENTER;
