@@ -276,7 +276,9 @@ public class LyricsRepository {
                 sb.append(' ');
             }
         }
-        return sb.toString().replaceAll("\\s+", " ").trim();
+        // recompose (NFD splits Hangul syllables into Jamo; NFC restores them)
+        return java.text.Normalizer.normalize(sb.toString().replaceAll("\\s+", " ").trim(),
+                java.text.Normalizer.Form.NFC);
     }
 
     // ---------- cache index (for export/import) ----------
