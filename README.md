@@ -1,1 +1,87 @@
-# LYRICS_GLOW
+# LyricsGlow
+
+Animated, word-by-word synced lyrics for Android — on your lock screen / always-on
+display, in a floating bubble over any app, in a notification, and as a home-screen
+widget. Works with Spotify, YouTube Music and any player that shows media controls.
+**Everything is free: no account, no ads, no premium tier.**
+
+LyricsGlow is an original, clean-room app built with the plain Android platform API
+(Java, zero third-party libraries), so the APK stays tiny (~1–2 MB).
+
+## Features
+
+- **Lock-screen / AOD lyrics** — full-screen animated lyrics appear when the screen
+  turns off while music plays (full-screen alert), tap a line to seek, tap the current
+  line to close. Media controls + seek bar, digital clock, weather glance, your photo,
+  blurred album-art background, adjustable AOD brightness, OLED pixel-shift.
+- **Floating bubble** — draggable lyric card over any app; tap to shrink to a bubble,
+  long-press to open the full-screen view; ✕ to dismiss.
+- **Lyric notification** — current + next line in the shade, with prev/play/next actions.
+- **Home-screen widget** — artwork + live lines (3 background styles), tap to open full-screen.
+- **Quick-settings tiles** — “Floating lyrics” toggle and “Lock-screen lyrics” opener.
+- **Lyrics sources, in priority order**
+  1. Your own folder of `.lrc` / `.elrc` (word-timed) / `.srt` / `.txt` files
+  2. On-device cache
+  3. [LRCLIB](https://lrclib.net) (free community database), matched by title/artist/duration
+- **Theme engine (all free)**
+  - 14 gradient presets, custom RGB gradient, or album-art colors
+  - 7 fonts, text-size slider
+  - Word animations: Bounce, Karaoke sweep, Wave, Pulse, Glow, Fade, Basic
+  - Line animations: Fade rise, Slide up, Pop in, None
+  - Visualizers: Bars, Mirror, Wave, Dots, Radial, Spectrum (real FFT when mic permission
+    is granted, otherwise beat-synthesized from playback position)
+  - Backgrounds: blurred artwork, gradient, pure black (OLED)
+- **Extras** — sync offset (±3 s), restrict-to-apps picker, lyric cache management,
+  boot restore, in-app live demo preview.
+
+## Setup (in-app checklist)
+
+1. **Notification access** — lets LyricsGlow see what’s playing via Android media sessions.
+2. **Display over other apps** — powers the floating bubble.
+3. **Notifications** — the lyric notification.
+4. **Full-screen alerts** (Android 14+) — lets lock-screen lyrics appear on screen-off.
+5. **Battery optimization off** (recommended) — keeps lyrics running in the background.
+6. Optional: microphone (real-audio visualizer), coarse location (weather glance).
+
+Then press play in any music app and lock your phone.
+
+> Lock-screen auto-launch uses a full-screen-intent alert, which is the standard
+> mechanism on modern Android; behavior can vary by OEM/Android version. The floating
+> bubble and notification always work once permissions are granted.
+
+## Build
+
+Pure platform Java — no AndroidX/Compose dependencies.
+
+```bash
+# Requirements: JDK 17, Android SDK platform 34 + build-tools 34
+gradle assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+gradle assembleRelease # signed with the debug key (personal sideload build)
+```
+
+CI builds on every push via GitHub Actions (`.github/workflows/build.yml`) and
+publishes `LyricsGlow.apk` to the `apk-latest` GitHub Release.
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `ui/LyricView.java` | The glowing lyric renderer (word timing, gradients, visualizers) |
+| `ui/AodActivity.java` | Full-screen lock-screen lyric view |
+| `ui/MainActivity.java` | Setup checklist + settings home |
+| `ui/ThemingActivity.java` | Theme engine with live preview |
+| `ui/OnboardingActivity.java` | 3-step first-run wizard |
+| `player/MediaListenerService.java` | Reads playing media via media sessions |
+| `service/LyricsService.java` | Foreground service: overlay, notification, screen-off AOD launch |
+| `lyrics/` | LRC/ELRC/SRT/TXT parser + LRCLIB client + cache + local-folder matching |
+| `widget/`, `tile/` | Home-screen widget + quick-settings tiles |
+
+## Privacy
+
+No analytics, no ads, no tracking, no account. Lyrics lookups send only the song
+title, artist and duration to LRCLIB. Settings and cached lyrics stay on your phone.
+
+## License
+
+Personal-use project. Lyrics sources belong to their respective owners; LRCLIB is a
+free community database. Not affiliated with Spotify, YouTube Music or any player.

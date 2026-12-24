@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Gradle 8.7
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      - name: Build debug + release APKs
+        run: gradle --no-daemon assembleDebug assembleRelease
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/LyricsGlow.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/LyricsGlow-release.apk
+          (cd dist && sha256sum *.apk | tee SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LyricsGlow-apk
+          path: dist/*
+
+      - name: Publish to GitHub Release (branch builds only)
+        if: startsWith(github.ref, 'refs/heads/arena/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: LyricsGlow APK (latest build)
+          body: |
+            Freshly built LyricsGlow APK from branch `${{ github.ref_name }}` (commit ${{ github.sha }}).
+            Install on Android 8.0+, grant the permissions from the in-app checklist, press play in any music app.
+            Debug build: `LyricsGlow.apk` — Release build: `LyricsGlow-release.apk` (same signing key).
+          files: |
+            dist/LyricsGlow.apk
+            dist/LyricsGlow-release.apk
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true

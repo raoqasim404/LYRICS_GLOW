@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+}
+
+// LyricsGlow - original clean-room lyrics app. Zero third-party dependencies:
+// everything is built on the Android platform API only (no AndroidX, no Compose),
+// which keeps the APK tiny (~1-2 MB) and the build bulletproof.
+android {
+    namespace 'com.glowlyrics.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.glowlyrics.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Personal sideload build: signed with the debug key so it installs
+            // anywhere. For Play Store you'd use a proper upload key.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

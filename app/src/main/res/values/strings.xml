@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LyricsGlow</string>
+    <string name="media_listener_label">LyricsGlow media listener</string>
+    <string name="tile_bubble_label">Floating lyrics</string>
+    <string name="tile_aod_label">Lock-screen lyrics</string>
+    <string name="widget_desc">Live synced lyrics with artwork on your home screen</string>
+</resources>
