@@ -130,6 +130,7 @@ public class LyricsService extends Service {
             }
         } catch (Throwable ignored) {}
         handler.post(tick);
+        try { com.glowlyrics.app.lyrics.LibraryDownloader.scheduleTriggered(this); } catch (Throwable ignored) {}
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

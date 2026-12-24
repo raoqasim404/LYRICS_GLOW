@@ -45,6 +45,22 @@ jobs:
           unzip -q /tmp/gradle.zip -d /opt
           echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
 
+      - name: Restore signing key from Secrets (if set)
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_B64" ]; then
+            mkdir -p signing
+            printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > signing/lyricsglow.p12
+            printf 'storeFile=signing/lyricsglow.p12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$SIGNING_STORE_PASSWORD" "$SIGNING_KEY_ALIAS" "$SIGNING_KEY_PASSWORD" > signing.properties
+            echo "Signing key restored from GitHub Secrets."
+          else
+            echo "No signing secrets set — using committed signing/ key (or debug fallback)."
+          fi
+
       - name: Build APKs
         run: |
           set +e

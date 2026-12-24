@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 
 import com.glowlyrics.app.Settings;
+import com.glowlyrics.app.lyrics.LibraryDownloader;
 
 /** After reboot, re-arm the foreground service when a surface is enabled. Best effort. */
 public class BootReceiver extends BroadcastReceiver {
@@ -20,6 +21,9 @@ public class BootReceiver extends BroadcastReceiver {
             Settings.init(context);
             if (Settings.onboardingDone() && Settings.anySurface()) {
                 LyricsService.ensureStarted(context);
+            }
+            if (Settings.onboardingDone()) {
+                LibraryDownloader.scheduleTriggered(context);
             }
         } catch (Throwable ignored) {}
     }

@@ -3,14 +3,10 @@ package com.glowlyrics.app.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.database.Cursor;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +17,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.glowlyrics.app.Settings;
+import com.glowlyrics.app.lyrics.LibraryDownloader;
 import com.glowlyrics.app.lyrics.LyricsRepository;
 import com.glowlyrics.app.model.Track;
 
@@ -34,18 +31,18 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Automatic lyrics: scans the device music library and downloads missing
- * lyrics one song at a time (your files -> saved cache -> LRCLIB).
- * Songs with no confident match land in "Needs your pick" for manual choice.
- * Saved lyrics, chosen matches and sync offsets can be exported/imported.
+ * Automatic lyrics screen. The actual work runs in a persisted
+ * JobScheduler job (LyricsDownloadJob) — leaving this screen, or Android
+ * destroying it, does NOT stop the download. This screen just observes
+ * the shared progress state and manages the "Needs your pick" list.
  */
 public class AutoLyricsActivity extends Activity {
     private static final int REQ_EXPORT = 951;
     private static final int REQ_IMPORT = 952;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private volatile boolean running;
-    private volatile boolean cancelFlag;
+    private boolean wasRunning;
+    private boolean polling;
 
     private ProgressBar progressBar;
     private TextView statusView;
@@ -57,6 +54,14 @@ public class AutoLyricsActivity extends Activity {
 
     private final List<Track> needsPick = new ArrayList<>();
 
+    private final Runnable poller = new Runnable() {
+        @Override public void run() {
+            if (!polling) return;
+            syncProgressFromSettings();
+            handler.postDelayed(this, 800);
+        }
+    };
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Settings.init(this);
@@ -64,6 +69,7 @@ public class AutoLyricsActivity extends Activity {
         getWindow().setNavigationBarColor(Ui.BG);
         buildUi();
         loadNeedsPickFromRetry();
+        syncProgressFromSettings();
     }
 
     private void buildUi() {
@@ -86,7 +92,7 @@ public class AutoLyricsActivity extends Activity {
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.addView(Ui.text(this, "Automatic lyrics", 22, Ui.TEXT, true));
-        titleCol.addView(Ui.text(this, "Downloads missing lyrics for your whole library, one song at a time", 12, Ui.TEXT_DIM));
+        titleCol.addView(Ui.text(this, "Runs in the background — new songs are picked up automatically", 12, Ui.TEXT_DIM));
         top.addView(titleCol);
         root.addView(top);
 
@@ -103,7 +109,7 @@ public class AutoLyricsActivity extends Activity {
         card.addView(downloadBtn);
 
         cancelBtn = Ui.ghostButton(this, "Cancel download", v -> {
-            cancelFlag = true;
+            LibraryDownloader.cancel(this);
             toast("Cancelling after the current song…");
         });
         LinearLayout.LayoutParams cnLp = new LinearLayout.LayoutParams(
@@ -133,7 +139,6 @@ public class AutoLyricsActivity extends Activity {
 
         root.addView(card);
 
-        // retries + needs pick
         LinearLayout pickCard = Ui.card(this);
         needsPickTitle = Ui.sectionTitle(this, "Needs your pick");
         pickCard.addView(needsPickTitle);
@@ -148,7 +153,6 @@ public class AutoLyricsActivity extends Activity {
         pickCard.addView(needsPickBox);
         root.addView(pickCard);
 
-        // export / import
         LinearLayout ioCard = Ui.card(this);
         ioCard.addView(Ui.sectionTitle(this, "Backup"));
         ioCard.addView(Ui.text(this,
@@ -175,185 +179,65 @@ public class AutoLyricsActivity extends Activity {
         refreshNeedsPickUi();
     }
 
-    // ---------------- scanning + downloading ----------------
+    // ---------------- job control + progress polling ----------------
 
-    private List<Track> scanLibrary() {
-        List<Track> out = new ArrayList<>();
-        Cursor c = null;
-        try {
-            String[] proj = {
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.DURATION,
-            };
-            c = getContentResolver().query(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj,
-                    MediaStore.Audio.Media.IS_MUSIC + "=1 AND " + MediaStore.Audio.Media.DURATION + ">=30000",
-                    null, MediaStore.Audio.Media.TITLE + " ASC");
-            if (c != null) {
-                while (c.moveToNext()) {
-                    Track t = new Track();
-                    t.title = c.getString(0) == null ? "" : c.getString(0);
-                    t.artist = c.getString(1) == null ? "" : c.getString(1);
-                    t.durationMs = c.getLong(2);
-                    if (!t.title.trim().isEmpty()) out.add(t);
-                }
+    private void startDownload(boolean retryOnly) {
+        LibraryDownloader.scheduleNow(this, retryOnly);
+        wasRunning = true;
+        syncProgressFromSettings();
+        toast("Downloading in the background — you can close this screen");
+    }
+
+    private void syncProgressFromSettings() {
+        boolean run = LibraryDownloader.isRunning();
+        if (run) {
+            progressBar.setVisibility(View.VISIBLE);
+            statusView.setVisibility(View.VISIBLE);
+            cancelBtn.setVisibility(View.VISIBLE);
+            downloadBtn.setEnabled(false);
+            downloadBtn.setAlpha(0.5f);
+            progressBar.setProgress(LibraryDownloader.progressPercent());
+            String st = LibraryDownloader.statusText();
+            statusView.setText(st == null || st.isEmpty() ? "Starting…" : st);
+            wasRunning = true;
+            if (retryBtn != null) {
+                retryBtn.setEnabled(false);
+                retryBtn.setAlpha(0.5f);
             }
-        } catch (Throwable ignored) {
-        } finally {
-            if (c != null) c.close();
-        }
-        return out;
-    }
-
-    private boolean isOnWifi() {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
-            android.net.Network n = cm.getActiveNetwork();
-            if (n == null) return false;
-            NetworkCapabilities cap = cm.getNetworkCapabilities(n);
-            return cap != null && cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static String retryKey(Track t) {
-        return (t.title == null ? "" : t.title.trim()) + "|" + (t.artist == null ? "" : t.artist.trim())
-                + "|" + Math.max(0, t.durationMs / 1000);
-    }
-
-    private void startDownload(final boolean retryOnly) {
-        if (running) return;
-        cancelFlag = false;
-        running = true;
-        setRunningUi(true);
-        new Thread(() -> {
-            List<Track> tracks;
-            if (retryOnly) {
-                tracks = retryTracks();
+        } else {
+            progressBar.setVisibility(View.GONE);
+            cancelBtn.setVisibility(View.GONE);
+            downloadBtn.setEnabled(true);
+            downloadBtn.setAlpha(1f);
+            String st = LibraryDownloader.statusText();
+            if (st != null && !st.isEmpty()) {
+                statusView.setVisibility(View.VISIBLE);
+                statusView.setText(st);
             } else {
-                tracks = scanLibrary();
+                statusView.setVisibility(View.GONE);
             }
-            LyricsRepository repo = new LyricsRepository(this);
-            int total = tracks.size();
-            int done = 0, already = 0, failed = 0;
-            Set<String> retry = Settings.autoRetryKeys();
-            for (int i = 0; i < total; i++) {
-                if (cancelFlag) break;
-                final Track t = tracks.get(i);
-                final int idx = i;
-                // Wi-Fi only: wait (politely) until Wi-Fi appears
-                if (Settings.wifiOnlyDownloads()) {
-                    boolean announced = false;
-                    while (!cancelFlag && !isOnWifi()) {
-                        if (!announced) {
-                            postStatus(total, idx, "Waiting for Wi-Fi…");
-                            announced = true;
-                        }
-                        try { Thread.sleep(1500); } catch (Throwable ignored) { break; }
-                    }
-                    if (cancelFlag) break;
-                }
-                postStatus(total, idx, t.title + " — " + t.artist);
-                boolean ok;
-                try {
-                    if (repo.isCached(t)) {
-                        ok = true;
-                        already++;
-                        retry.remove(retryKey(t));
-                    } else {
-                        java.util.List<com.glowlyrics.app.model.LyricLine> lines = repo.load(t);
-                        ok = lines != null && !lines.isEmpty();
-                        if (ok) {
-                            done++;
-                            retry.remove(retryKey(t));
-                        } else {
-                            failed++;
-                            retry.add(retryKey(t));
-                            addNeedsPick(t);
-                        }
-                    }
-                } catch (Throwable e) {
-                    failed++;
-                    retry.add(retryKey(t));
-                    addNeedsPick(t);
-                }
-                Settings.setAutoRetryKeys(retry);
-                final int fDone = done, fAlready = already, fFailed = failed;
-                handler.post(() -> {
-                    progressBar.setProgress(total == 0 ? 100 : Math.round((idx + 1) * 100f / total));
-                    statusView.setText("Downloaded " + fDone + " · already saved " + fAlready
-                            + " · needs your pick " + fFailed + "  (" + (idx + 1) + "/" + total + ")");
-                });
-            }
-            final int fDone = done, fAlready = already, fFailed = failed, fTotal = total;
-            handler.post(() -> {
-                running = false;
-                setRunningUi(false);
+            if (wasRunning) {
+                wasRunning = false;
                 refreshNeedsPickUi();
-                if (cancelFlag) {
-                    toast("Stopped. Downloaded " + fDone + " so far.");
-                } else if (fTotal == 0) {
-                    toast("No music found on this phone yet");
-                } else {
-                    toast("Done — downloaded " + fDone + ", already saved " + fAlready
-                            + ", needs your pick " + fFailed);
-                }
-            });
-        }).start();
-    }
-
-    private void postStatus(int total, int idx, String text) {
-        handler.post(() -> {
-            progressBar.setProgress(total == 0 ? 0 : Math.round(idx * 100f / Math.max(1, total)));
-            statusView.setText(text + "  (" + idx + "/" + total + ")");
-        });
-    }
-
-    private void setRunningUi(boolean r) {
-        progressBar.setVisibility(r ? View.VISIBLE : View.GONE);
-        statusView.setVisibility(r ? View.VISIBLE : View.GONE);
-        cancelBtn.setVisibility(r ? View.VISIBLE : View.GONE);
-        downloadBtn.setEnabled(!r);
-        downloadBtn.setAlpha(r ? 0.5f : 1f);
-        if (r) {
-            progressBar.setProgress(0);
-            statusView.setText("Scanning your library…");
+            }
+            if (retryBtn != null && !needsPick.isEmpty()) {
+                retryBtn.setEnabled(true);
+                retryBtn.setAlpha(1f);
+            }
         }
     }
 
-    private List<Track> retryTracks() {
-        List<Track> out = new ArrayList<>();
-        for (String k : Settings.autoRetryKeys()) {
-            String[] p = k.split("\\|", -1);
-            if (p.length < 3) continue;
-            Track t = new Track();
-            t.title = p[0];
-            t.artist = p[1];
-            try { t.durationMs = Long.parseLong(p[2]) * 1000L; } catch (Throwable ignored) {}
-            out.add(t);
-        }
-        return out;
-    }
-
-    private synchronized void addNeedsPick(Track t) {
-        for (Track x : needsPick) {
-            if (retryKey(x).equals(retryKey(t))) return;
-        }
-        needsPick.add(t);
-    }
+    // ---------------- needs your pick ----------------
 
     private void loadNeedsPickFromRetry() {
         needsPick.clear();
         LyricsRepository repo = new LyricsRepository(this);
         Set<String> retry = Settings.autoRetryKeys();
         Set<String> keep = new HashSet<>();
-        for (Track t : retryTracks()) {
+        for (Track t : LibraryDownloader.retryTracks()) {
             if (!repo.isCached(t)) {
                 needsPick.add(t);
-                keep.add(retryKey(t));
+                keep.add(LibraryDownloader.retryKey(t));
             }
         }
         if (keep.size() != retry.size()) Settings.setAutoRetryKeys(keep);
@@ -364,7 +248,7 @@ public class AutoLyricsActivity extends Activity {
         if (needsPickBox == null) return;
         needsPickBox.removeAllViews();
         retryBtn.setText("Retry failed songs (" + needsPick.size() + ")");
-        retryBtn.setEnabled(!needsPick.isEmpty() && !running);
+        retryBtn.setEnabled(!needsPick.isEmpty());
         retryBtn.setAlpha(needsPick.isEmpty() ? 0.5f : 1f);
         needsPickTitle.setText(needsPick.isEmpty() ? "Needs your pick" : "Needs your pick · " + needsPick.size());
         if (needsPick.isEmpty()) {
@@ -437,11 +321,9 @@ public class AutoLyricsActivity extends Activity {
                 new LyricsRepository(this).applyCandidate(t, c);
             } catch (Throwable ignored) {}
             handler.post(() -> {
-                synchronized (this) {
-                    needsPick.remove(t);
-                }
+                needsPick.remove(t);
                 Set<String> retry = Settings.autoRetryKeys();
-                retry.remove(retryKey(t));
+                retry.remove(LibraryDownloader.retryKey(t));
                 Settings.setAutoRetryKeys(retry);
                 refreshNeedsPickUi();
                 toast("Saved lyrics for “" + t.title + "”");
@@ -523,8 +405,18 @@ public class AutoLyricsActivity extends Activity {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
-    @Override protected void onDestroy() {
-        cancelFlag = true;
-        super.onDestroy();
+    @Override protected void onResume() {
+        super.onResume();
+        polling = true;
+        handler.removeCallbacks(poller);
+        handler.post(poller);
+        syncProgressFromSettings();
+        loadNeedsPickFromRetry();
+    }
+
+    @Override protected void onPause() {
+        polling = false;
+        handler.removeCallbacks(poller);
+        super.onPause();
     }
 }

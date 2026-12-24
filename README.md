@@ -96,6 +96,12 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
+## What's new in 1.6 — Background downloads
+
+- **Automatic lyrics now run as a persisted background job** (JobScheduler): new songs added to the device library are picked up automatically via a media-library content trigger, the job re-arms itself after every run and after reboot, respects Wi-Fi-only (rescheduling with backoff until Wi-Fi appears), and shows live progress in a notification.
+- **Leaving the download screen no longer stops anything** — the job owns the work; the screen merely observes shared progress.
+- Signing: fresh key rotated in; the build now prefers a key restored from **GitHub Secrets** (`SIGNING_KEYSTORE_B64` etc.) whenever those secrets exist, so the committed key copy can be deleted once secrets are set and the repo made private.
+
 ## What's new in 1.5 — Production hardening
 
 - **Browsing**: drag scrolls the whole song with momentum, continues where the last drag ended, and glides home after 3 seconds. A long-press now only shares — it can never seek or close the screen.
