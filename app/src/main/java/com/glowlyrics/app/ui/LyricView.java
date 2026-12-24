@@ -575,7 +575,7 @@ public class LyricView extends View {
                     float ceiling = i < anchor ? 0.55f : 0.75f;
                     float alpha = ceiling * (1f - 0.45f * Math.min(norm, 1.2f));
                     float size = anchorM.curSize * neighborFactor() * distScale;
-                    drawDimLine(canvas, line, w, padX, top + (isCompact() ? size * 1.05f : size * 1.02f), size, maxTextW, alpha, now, isPlaying);
+                    drawDimLine(canvas, line, w, padX, top + (isCompact() ? size * 1.05f : size * 1.02f), size, maxTextW, alpha, pos, now, isPlaying);
                     tapBands.add(new float[]{top, top + hh, i, line.startMs});
                 }
             }
@@ -820,7 +820,7 @@ public class LyricView extends View {
     }
 
     private void drawDimLine(Canvas canvas, LyricLine line, int viewW, float padX, float baseline, float size,
-                             float maxTextW, float alpha, long now, boolean isPlaying) {
+                             float maxTextW, float alpha, long pos, long now, boolean isPlaying) {
         paint.setShader(null);
         paint.clearShadowLayer();
         paint.setTextSize(size);
@@ -829,7 +829,7 @@ public class LyricView extends View {
             tmp.startMs = line.startMs;
             tmp.endMs = line.endMs;
             tmp.text = "";
-            float progPos = isPlaying ? Math.min(line.endMs - 1, Math.max(line.startMs, line.startMs + (line.endMs - line.startMs) / 2)) : line.startMs;
+            long progPos = pos;
             drawBreathingDots(canvas, viewW, baseline - size * 0.35f, size, tmp, progPos, now,
                     colors != null ? colors : Settings.resolveColors(null), alpha, 0.62f);
             return;
