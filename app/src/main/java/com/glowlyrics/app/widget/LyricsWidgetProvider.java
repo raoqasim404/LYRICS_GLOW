@@ -7,6 +7,11 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -16,6 +21,7 @@ import com.glowlyrics.app.model.LyricLine;
 import com.glowlyrics.app.model.Track;
 import com.glowlyrics.app.player.PlaybackState;
 import com.glowlyrics.app.ui.AodActivity;
+import com.glowlyrics.app.ui.VisualizerEngine;
 import com.glowlyrics.app.util.Artwork;
 
 /** Home-screen lyrics widget: artwork + now line + next line. Refreshed by LyricsService on line changes. */
@@ -61,12 +67,28 @@ public class LyricsWidgetProvider extends AppWidgetProvider {
         if (cur == null) cur = "";
         if (next == null) next = "";
 
+        Bitmap bgThemeBmp = Settings.widgetBg() == 3 ? gradientBitmap(Settings.resolveColors(art)) : null;
+        Bitmap vizBmp = Settings.visualizer() > 0 ? visualizerBitmap(track, cur, Settings.resolveColors(art)) : null;
+
         for (int id : ids) {
             RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_lyrics);
             int bgMode = Settings.widgetBg();
-            int bgRes = bgMode == 0 ? android.R.color.transparent
-                    : bgMode == 2 ? R.drawable.widget_bg_gradient : R.drawable.widget_bg_dark;
-            views.setInt(R.id.widgetRoot, "setBackgroundResource", bgRes);
+            if (bgMode == 3 && bgThemeBmp != null) {
+                views.setInt(R.id.widgetRoot, "setBackgroundResource", android.R.color.transparent);
+                views.setImageViewBitmap(R.id.widgetBgImg, bgThemeBmp);
+                views.setViewVisibility(R.id.widgetBgImg, View.VISIBLE);
+            } else {
+                int bgRes = bgMode == 0 ? android.R.color.transparent
+                        : bgMode == 2 ? R.drawable.widget_bg_gradient : R.drawable.widget_bg_dark;
+                views.setInt(R.id.widgetRoot, "setBackgroundResource", bgRes);
+                views.setViewVisibility(R.id.widgetBgImg, View.GONE);
+            }
+            if (vizBmp != null) {
+                views.setImageViewBitmap(R.id.widgetViz, vizBmp);
+                views.setViewVisibility(R.id.widgetViz, View.VISIBLE);
+            } else {
+                views.setViewVisibility(R.id.widgetViz, View.GONE);
+            }
             views.setTextViewText(R.id.widgetTitle, title);
             views.setTextViewText(R.id.widgetArtist, artist);
             views.setTextViewText(R.id.widgetLine, cur.isEmpty() ? "♪" : cur);
@@ -85,5 +107,44 @@ public class LyricsWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.widgetRoot, pi);
             try { mgr.updateAppWidget(id, views); } catch (Throwable ignored) {}
         }
+    }
+
+    private static Bitmap gradientBitmap(int[] cols) {
+        Bitmap bmp = Bitmap.createBitmap(320, 160, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0, 0, 320, 160, cols, null, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, 320, 160, p);
+        return bmp;
+    }
+
+    private static Bitmap visualizerBitmap(Track track, String cur, int[] cols) {
+        int w = 260, h = 40;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        float[] bands = VisualizerEngine.get().bands();
+        float mn = Float.MAX_VALUE, mx = -Float.MAX_VALUE;
+        for (float b : bands) { mn = Math.min(mn, b); mx = Math.max(mx, b); }
+        boolean lively = mx - mn > 0.05f;
+        long seed = (track != null && track.title != null ? track.title.hashCode() : 0)
+                + (cur != null ? cur.hashCode() : 0);
+        int n = 28;
+        float gap = 3f;
+        float bw = (w - gap * (n + 1)) / (float) n;
+        for (int i = 0; i < n; i++) {
+            float v;
+            if (lively) {
+                v = bands[Math.min(bands.length - 1, i * bands.length / n)];
+            } else {
+                v = 0.25f + 0.65f * (float) Math.abs(Math.sin(seed * 0.001 + i * 1.7));
+            }
+            float bh = 3f + v * (h - 8f);
+            p.setColor(cols[i % cols.length]);
+            p.setAlpha(210);
+            float x = gap + i * (bw + gap);
+            c.drawRoundRect(new RectF(x, h - bh, x + bw, h), bw / 2f, bw / 2f, p);
+        }
+        return bmp;
     }
 }

@@ -195,7 +195,7 @@ public class MediaListenerService extends NotificationListenerService {
                 java.util.List<com.glowlyrics.app.model.LyricLine> lines = repo.load(t);
                 Track now = PlaybackState.track;
                 if (now != null && now.sameSong(t)) {
-                    PlaybackState.setLyrics(t.key(), lines);
+                    PlaybackState.setLyrics(t.key(), lines, repo.lastSource());
                 }
             } catch (Throwable ignored) {}
         });

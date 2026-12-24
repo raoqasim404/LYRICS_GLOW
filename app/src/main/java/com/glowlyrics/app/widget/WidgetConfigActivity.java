@@ -16,7 +16,7 @@ import com.glowlyrics.app.ui.Ui;
 /** Widget placement config: pick a background style. */
 public class WidgetConfigActivity extends Activity {
     private int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
-    private final Button[] options = new Button[3];
+    private final Button[] options = new Button[4];
     private int selected;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -52,7 +52,7 @@ public class WidgetConfigActivity extends Activity {
         subLp.bottomMargin = Ui.dp(this, 22);
         root.addView(sub, subLp);
 
-        String[] names = {"Transparent", "Dark glass", "Gradient"};
+        String[] names = {"Transparent", "Dark glass", "Gradient", "My theme gradient"};
         selected = Settings.widgetBg();
         for (int i = 0; i < names.length; i++) {
             final int idx = i;

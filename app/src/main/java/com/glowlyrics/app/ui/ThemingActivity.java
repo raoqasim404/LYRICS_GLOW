@@ -228,6 +228,13 @@ public class ThemingActivity extends Activity {
             Settings.setBgMode(idx);
             previewLyric.invalidate();
         }));
+        aodCard.addView(chipSection("Lyric alignment", new String[]{"Center", "Left"}, Settings.lyricAlign(), idx -> {
+            Settings.setLyricAlign(idx);
+            previewLyric.invalidate();
+        }));
+        aodCard.addView(Ui.seekRow(this, "Lyrics vertical position", -100, 100, Settings.lyricYOffset(),
+                v -> v == 0 ? "Middle" : v < 0 ? "Higher " + (-v) + "%" : "Lower " + v + "%",
+                v -> { Settings.setLyricYOffset(v); previewLyric.invalidate(); }));
         int brightPct = Math.round(Settings.brightness() * 100);
         aodCard.addView(Ui.seekRow(this, "AOD brightness", 5, 100, brightPct,
                 v -> v + "%", v -> Settings.setBrightness(v / 100f)));

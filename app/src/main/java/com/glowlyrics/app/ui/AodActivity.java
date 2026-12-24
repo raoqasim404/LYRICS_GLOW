@@ -63,6 +63,9 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     private SeekBar seekBar;
     private ImageButton playButton;
     private LyricView lyricView;
+    private ImageView albumThumb;
+    private FrameLayout albumWrap;
+    private AnalogClockView analogView;
 
     private boolean scrubbing;
     private boolean engineTried;
@@ -162,6 +165,11 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         close.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
         close.setClickable(true);
         close.setOnClickListener(v -> finish());
+        analogView = new AnalogClockView(this);
+        analogView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams analogLp = new LinearLayout.LayoutParams(Ui.dp(this, 54), Ui.dp(this, 54));
+        analogLp.rightMargin = Ui.dp(this, 10);
+        top.addView(analogView, analogLp);
         top.addView(close);
         content.addView(top);
 
@@ -188,6 +196,19 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         titleView.setGravity(Gravity.CENTER);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        albumThumb = new ImageView(this);
+        albumThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        albumThumb.setVisibility(View.GONE);
+        albumWrap = new FrameLayout(this);
+        albumWrap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams awLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        awLp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(8));
+        albumWrap.setLayoutParams(awLp);
+        FrameLayout.LayoutParams atLp = new FrameLayout.LayoutParams(Ui.dp(this, 84), Ui.dp(this, 84));
+        atLp.gravity = Gravity.CENTER;
+        albumWrap.addView(albumThumb, atLp);
+        content.addView(albumWrap);
         content.addView(titleView);
 
         artistView = Ui.text(this, "", 12, 0xFF9A9AB0);
@@ -345,6 +366,20 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         } else {
             photoView.setVisibility(View.GONE);
         }
+        if (analogView != null) {
+            analogView.setVisibility(Settings.analogClock() ? View.VISIBLE : View.GONE);
+        }
+        boolean showAlbum = Settings.albumCard() && art != null;
+        if (albumThumb != null) {
+            if (showAlbum) {
+                albumThumb.setImageBitmap(Artwork.scaled(art, 300));
+                albumThumb.setVisibility(View.VISIBLE);
+                if (albumWrap != null) albumWrap.setVisibility(View.VISIBLE);
+            } else {
+                albumThumb.setVisibility(View.GONE);
+                if (albumWrap != null) albumWrap.setVisibility(View.GONE);
+            }
+        }
         clockColVisibility();
     }
 
@@ -365,6 +400,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
             Date now = new Date();
             if (clockView != null) clockView.setText(clockFmt.format(now));
             if (dateView != null) dateView.setText(dateFmt.format(now));
+            if (analogView != null) analogView.invalidate();
             if (Settings.weatherEnabled() && weatherView != null) {
                 String w = Settings.weatherText();
                 weatherView.setText(w == null || w.isEmpty() ? "" : w);
@@ -465,5 +501,51 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     @Override protected void onDestroy() {
         if (LyricsService.instance == null) VisualizerEngine.get().stop();
         super.onDestroy();
+    }
+
+    /** Small analog clock face with sweeping second hand, for the AOD top bar. */
+    private static class AnalogClockView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        AnalogClockView(android.content.Context c) { super(c); }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f - 2;
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(2.5f);
+            paint.setColor(0xCCFFFFFF);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setStrokeWidth(2f);
+            for (int i = 0; i < 12; i++) {
+                double a = Math.PI / 2 - i * (Math.PI / 6);
+                float x1 = cx + (float) Math.cos(a) * (r - 4);
+                float y1 = cy - (float) Math.sin(a) * (r - 4);
+                float x2 = cx + (float) Math.cos(a) * (r - 9);
+                float y2 = cy - (float) Math.sin(a) * (r - 9);
+                canvas.drawLine(x1, y1, x2, y2, paint);
+            }
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            float sec = cal.get(java.util.Calendar.SECOND) + cal.get(java.util.Calendar.MILLISECOND) / 1000f;
+            float min = cal.get(java.util.Calendar.MINUTE) + sec / 60f;
+            float hr = (cal.get(java.util.Calendar.HOUR) % 12) + min / 60f;
+            drawHand(canvas, cx, cy, hr * 30f, r * 0.5f, 5f, 0xFFFFFFFF);
+            drawHand(canvas, cx, cy, min * 6f, r * 0.72f, 3.5f, 0xFFFFFFFF);
+            drawHand(canvas, cx, cy, sec * 6f, r * 0.82f, 1.8f, 0xFFFF5CA8);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawCircle(cx, cy, 3.5f, paint);
+        }
+
+        private void drawHand(android.graphics.Canvas canvas, float cx, float cy, float deg, float len, float width, int color) {
+            double a = Math.toRadians(deg - 90);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setStrokeWidth(width);
+            paint.setColor(color);
+            canvas.drawLine(cx, cy, cx + (float) Math.cos(a) * len, cy + (float) Math.sin(a) * len, paint);
+        }
     }
 }

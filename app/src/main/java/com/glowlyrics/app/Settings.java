@@ -44,13 +44,16 @@ public final class Settings {
     };
 
     public static final String[][] FONTS = {
-            {"Sans", "sans-serif"},
-            {"Sans light", "sans-serif-light"},
-            {"Sans medium", "sans-serif-medium"},
-            {"Condensed", "sans-serif-condensed"},
-            {"Serif", "serif"},
-            {"Mono", "monospace"},
-            {"Script", "cursive"},
+            {"Sans", "sans-serif", "1"},
+            {"Sans light", "sans-serif-light", "0"},
+            {"Sans medium", "sans-serif-medium", "1"},
+            {"Sans black", "sans-serif-black", "1"},
+            {"Thin", "sans-serif-thin", "0"},
+            {"Condensed", "sans-serif-condensed", "1"},
+            {"Serif", "serif", "1"},
+            {"Serif italic", "serif", "2"},
+            {"Mono", "monospace", "1"},
+            {"Script", "cursive", "1"},
     };
 
     public static final String[] WORD_EFFECTS = {"Bounce", "Karaoke sweep", "Wave", "Pulse", "Glow", "Fade", "Basic"};
@@ -101,6 +104,15 @@ public final class Settings {
     public static void setBrightness(float v) { putFloat("brightness", v); }
     public static boolean pixelShift() { return b("pixelShift", true); }
     public static void setPixelShift(boolean v) { putBool("pixelShift", v); }
+
+    public static boolean analogClock() { return b("analogClock", false); }
+    public static void setAnalogClock(boolean v) { putBool("analogClock", v); }
+    public static boolean albumCard() { return b("albumCard", false); }
+    public static void setAlbumCard(boolean v) { putBool("albumCard", v); }
+    public static int lyricAlign() { return i("lyricAlign", 0); }
+    public static void setLyricAlign(int v) { putInt("lyricAlign", v); }
+    public static int lyricYOffset() { int v = i("lyricYOffset", 0); return Math.max(-100, Math.min(100, v)); }
+    public static void setLyricYOffset(int v) { putInt("lyricYOffset", v); }
 
     // surfaces
     public static boolean aodEnabled() { return b("aodEnabled", true); }
@@ -169,7 +181,11 @@ public final class Settings {
         int idx = fontIndex();
         if (idx < 0 || idx >= FONTS.length) idx = 0;
         try {
-            Typeface t = Typeface.create(FONTS[idx][1], Typeface.BOLD);
+            int style = Typeface.BOLD;
+            if (FONTS[idx].length > 2) {
+                try { style = Integer.parseInt(FONTS[idx][2]); } catch (Throwable ignored) {}
+            }
+            Typeface t = Typeface.create(FONTS[idx][1], style);
             if (t != null) return t;
         } catch (Throwable ignored) {}
         return Typeface.create("sans-serif", Typeface.BOLD);

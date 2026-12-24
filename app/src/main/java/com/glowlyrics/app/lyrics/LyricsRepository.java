@@ -35,6 +35,9 @@ import java.util.List;
  */
 public class LyricsRepository {
     private final Context ctx;
+    private volatile String lastSource = "";
+
+    public String lastSource() { return lastSource; }
 
     public LyricsRepository(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -46,23 +49,25 @@ public class LyricsRepository {
             String local = findLocalText(t);
             if (local != null && !local.trim().isEmpty()) {
                 List<LyricLine> parsed = LrcParser.parse(local, t.durationMs);
-                if (!parsed.isEmpty()) return parsed;
+                if (!parsed.isEmpty()) { lastSource = "your files"; return parsed; }
             }
         } catch (Throwable ignored) {}
         try {
             String cached = readCache(t);
             if (cached != null && !cached.trim().isEmpty()) {
                 List<LyricLine> parsed = LrcParser.parse(cached, t.durationMs);
-                if (!parsed.isEmpty()) return parsed;
+                if (!parsed.isEmpty()) { lastSource = "cache"; return parsed; }
             }
         } catch (Throwable ignored) {}
         try {
             String online = fetchOnline(t);
             if (online != null && !online.trim().isEmpty()) {
                 saveCache(t, online);
+                lastSource = "LRCLIB online";
                 return LrcParser.parse(online, t.durationMs);
             }
         } catch (Throwable ignored) {}
+        lastSource = "not found";
         return new ArrayList<>();
     }
 
@@ -81,36 +86,80 @@ public class LyricsRepository {
         if (uriStr == null || uriStr.isEmpty()) return null;
         Uri tree = Uri.parse(uriStr);
         String rootId = DocumentsContract.getTreeDocumentId(tree);
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId);
-        String[] proj = {
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        };
+
+        // Collect lyric files: picked folder plus up to two levels of subfolders.
+        List<String[]> lyricFiles = new ArrayList<>(); // [documentId, displayName]
+        java.util.ArrayDeque<String[]> queue = new java.util.ArrayDeque<>();
+        queue.add(new String[]{rootId, "0"});
+        while (!queue.isEmpty() && lyricFiles.size() < 400) {
+            String[] cur = queue.poll();
+            int depth = Integer.parseInt(cur[1]);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, cur[0]);
+            String[] proj = {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+            };
+            Cursor c = null;
+            try {
+                c = ctx.getContentResolver().query(children, proj, null, null, null);
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        String id = c.getString(0);
+                        String name = c.getString(1);
+                        String mime = c.getString(2);
+                        if (id == null || name == null) continue;
+                        String lower = name.toLowerCase(java.util.Locale.US);
+                        boolean isLyric = lower.endsWith(".lrc") || lower.endsWith(".elrc")
+                                || lower.endsWith(".srt") || lower.endsWith(".txt");
+                        boolean isFolder = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                        if (isLyric) {
+                            if (lyricFiles.size() < 400) lyricFiles.add(new String[]{id, name});
+                        } else if (isFolder && depth < 2) {
+                            queue.add(new String[]{id, String.valueOf(depth + 1)});
+                        }
+                    }
+                }
+            } finally {
+                if (c != null) c.close();
+            }
+        }
+        if (lyricFiles.isEmpty()) return null;
+
         String titleNorm = norm(t.title);
         String artistNorm = norm(t.artist);
-        String artistFirst = artistNorm.isEmpty() ? "" : firstToken(artistNorm);
         String bestDoc = null;
         int bestScore = -1;
-        Cursor c = null;
-        try {
-            c = ctx.getContentResolver().query(children, proj, null, null, null);
-            if (c != null) {
-                while (c.moveToNext()) {
-                    String name = c.getString(1);
-                    if (name == null) continue;
-                    String lower = name.toLowerCase();
-                    if (!(lower.endsWith(".lrc") || lower.endsWith(".elrc") || lower.endsWith(".srt") || lower.endsWith(".txt"))) continue;
-                    String fn = norm(name);
-                    int score = 0;
-                    if (!titleNorm.isEmpty() && fn.contains(titleNorm)) score += 4;
-                    else if (!titleNorm.isEmpty() && fn.contains(firstToken(titleNorm))) score += 2;
-                    if (!artistNorm.isEmpty() && fn.contains(artistNorm)) score += 3;
-                    else if (!artistFirst.isEmpty() && fn.contains(artistFirst)) score += 1;
-                    if (score > bestScore) { bestScore = score; bestDoc = c.getString(0); }
-                }
+        for (String[] f : lyricFiles) {
+            int score = filenameScore(f[1], titleNorm, artistNorm);
+            if (score > bestScore) { bestScore = score; bestDoc = f[0]; }
+        }
+
+        // Filenames on phones are often messy - also peek at [ti:]/[ar:] tags
+        // inside promising candidates and let the tags vote too.
+        int checked = 0;
+        for (String[] f : lyricFiles) {
+            if (checked >= 60) break;
+            int fscore = filenameScore(f[1], titleNorm, artistNorm);
+            boolean promising = fscore >= 2 || bestScore < 6;
+            if (!promising) continue;
+            checked++;
+            String header = readHeaderText(tree, f[0], 6000);
+            if (header == null) continue;
+            int score = fscore;
+            String ti = extractTag(header, "ti");
+            String ar = extractTag(header, "ar");
+            if (ti != null) {
+                String tiNorm = norm(ti);
+                if (!titleNorm.isEmpty() && tiNorm.equals(titleNorm)) score += 8;
+                else score += tokenOverlap(tiNorm, titleNorm) * 2;
             }
-        } finally {
-            if (c != null) c.close();
+            if (ar != null && !artistNorm.isEmpty()) {
+                String arNorm = norm(ar);
+                if (arNorm.equals(artistNorm)) score += 3;
+                else if (tokenOverlap(arNorm, artistNorm) > 0) score += 1;
+            }
+            if (score > bestScore) { bestScore = score; bestDoc = f[0]; }
         }
         if (bestDoc == null || bestScore < 4) return null;
         Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, bestDoc);
@@ -120,6 +169,61 @@ public class LyricsRepository {
             return readAll(in);
         } finally {
             in.close();
+        }
+    }
+
+    private static int filenameScore(String fileName, String titleNorm, String artistNorm) {
+        String fn = norm(fileName);
+        int score = 0;
+        if (!titleNorm.isEmpty() && fn.contains(titleNorm)) score += 4;
+        else if (!titleNorm.isEmpty() && fn.contains(firstToken(titleNorm))) score += 2;
+        if (!artistNorm.isEmpty() && fn.contains(artistNorm)) score += 3;
+        else if (!artistNorm.isEmpty() && fn.contains(firstToken(artistNorm))) score += 1;
+        return score;
+    }
+
+    private static int tokenOverlap(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return 0;
+        java.util.Set<String> setA = new java.util.HashSet<>();
+        java.util.Set<String> setB = new java.util.HashSet<>();
+        for (String tok : a.split("\\s+")) if (!tok.isEmpty()) setA.add(tok);
+        for (String tok : b.split("\\s+")) if (!tok.isEmpty()) setB.add(tok);
+        int n = 0;
+        for (String tok : setA) if (setB.contains(tok)) n++;
+        return n;
+    }
+
+    private static String extractTag(String text, String key) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(?im)^\\[" + key + ":([^\\]]*)\\]").matcher(text);
+            if (m.find()) {
+                String v = m.group(1);
+                return v == null ? null : v.trim();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private String readHeaderText(Uri tree, String docId, int maxBytes) {
+        InputStream in = null;
+        try {
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, docId);
+            in = ctx.getContentResolver().openInputStream(doc);
+            if (in == null) return null;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int remaining = maxBytes;
+            int n;
+            while (remaining > 0 && (n = in.read(buf, 0, Math.min(buf.length, remaining))) > 0) {
+                bos.write(buf, 0, n);
+                remaining -= n;
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) {}
         }
     }
 
@@ -178,46 +282,132 @@ public class LyricsRepository {
     // ---------- LRCLIB ----------
 
     private String fetchOnline(Track t) throws Exception {
-        String title = t.title == null ? "" : t.title.trim();
-        String artist = t.artist == null ? "" : t.artist.trim();
-        if (title.isEmpty()) return null;
+        String title0 = t.title == null ? "" : t.title.trim();
+        if (title0.isEmpty()) return null;
+        String artist0 = t.artist == null ? "" : t.artist.trim();
 
-        // 1) exact get (best match when duration is known)
+        // Query variants: exact metadata, cleaned metadata (no feat./remaster/live),
+        // cleaned title alone, exact title alone.
+        List<String[]> variants = new ArrayList<>();
+        addVariant(variants, title0, artist0);
+        addVariant(variants, cleanTitle(title0), cleanArtist(artist0));
+        addVariant(variants, cleanTitle(title0), "");
+        addVariant(variants, title0, "");
+
+        // 1) Exact-match endpoint with duration (first two variants)
         if (t.durationMs > 3000) {
-            String url = "https://lrclib.net/api/get?track_name=" + enc(title)
-                    + "&artist_name=" + enc(artist)
-                    + "&duration=" + Math.max(1, t.durationMs / 1000);
-            String body = httpGet(url);
-            if (body != null) {
+            for (int i = 0; i < Math.min(2, variants.size()); i++) {
+                String[] v = variants.get(i);
+                String url = "https://lrclib.net/api/get?track_name=" + enc(v[0])
+                        + "&artist_name=" + enc(v[1])
+                        + "&duration=" + Math.max(1, t.durationMs / 1000);
+                String body = httpGet(url);
+                if (body == null) continue;
                 JSONObject o = new JSONObject(body);
+                if (o.optBoolean("instrumental", false)) continue;
                 String synced = optString(o, "syncedLyrics");
-                if (synced != null && !synced.trim().isEmpty() && !o.optBoolean("instrumental", false)) return synced;
+                if (synced != null && !synced.trim().isEmpty()) return synced;
                 String plain = optString(o, "plainLyrics");
-                if (plain != null && !plain.trim().isEmpty() && !o.optBoolean("instrumental", false)) return plain;
+                if (plain != null && !plain.trim().isEmpty()) return plain;
             }
         }
-        // 2) search, choose the result whose duration is closest
-        String url = "https://lrclib.net/api/search?track_name=" + enc(title)
-                + (artist.isEmpty() ? "" : "&artist_name=" + enc(artist));
-        String body = httpGet(url);
-        if (body == null) return null;
-        JSONArray arr = new JSONArray(body);
-        JSONObject best = null;
-        long bestDiff = Long.MAX_VALUE;
-        for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null || o.optBoolean("instrumental", false)) continue;
-            String synced = optString(o, "syncedLyrics");
-            String plain = optString(o, "plainLyrics");
-            if ((synced == null || synced.trim().isEmpty()) && (plain == null || plain.trim().isEmpty())) continue;
-            long dur = o.optLong("duration", 0) * 1000;
-            long diff = (t.durationMs > 0 && dur > 0) ? Math.abs(dur - t.durationMs) : (i * 1000L);
-            if (diff < bestDiff) { bestDiff = diff; best = o; }
+
+        // 2) Search variants and score every candidate: title/artist similarity +
+        // duration closeness. Synced lyrics are strongly preferred.
+        JSONObject bestSynced = null;
+        double bestSyncedScore = -1;
+        JSONObject bestAny = null;
+        double bestAnyScore = -1;
+        for (int vi = 0; vi < Math.min(3, variants.size()); vi++) {
+            String[] v = variants.get(vi);
+            String url = "https://lrclib.net/api/search?track_name=" + enc(v[0])
+                    + (v[1].isEmpty() ? "" : "&artist_name=" + enc(v[1]));
+            String body = httpGet(url);
+            if (body == null) continue;
+            JSONArray arr = new JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || o.optBoolean("instrumental", false)) continue;
+                String synced = optString(o, "syncedLyrics");
+                String plain = optString(o, "plainLyrics");
+                boolean hasSynced = synced != null && !synced.trim().isEmpty();
+                boolean hasPlain = plain != null && !plain.trim().isEmpty();
+                if (!hasSynced && !hasPlain) continue;
+                double score = scoreCandidate(o, t);
+                if (hasSynced && score > bestSyncedScore) { bestSyncedScore = score; bestSynced = o; }
+                if (score > bestAnyScore) { bestAnyScore = score; bestAny = o; }
+            }
         }
-        if (best == null) return null;
-        String synced = optString(best, "syncedLyrics");
-        if (synced != null && !synced.trim().isEmpty()) return synced;
-        return optString(best, "plainLyrics");
+        if (bestSynced != null && bestSyncedScore >= 30) return optString(bestSynced, "syncedLyrics");
+        if (bestAny != null && bestAnyScore >= 35) {
+            String synced = optString(bestAny, "syncedLyrics");
+            if (synced != null && !synced.trim().isEmpty()) return synced;
+            return optString(bestAny, "plainLyrics");
+        }
+        if (bestSynced != null) return optString(bestSynced, "syncedLyrics");
+        return null;
+    }
+
+    private static void addVariant(List<String[]> variants, String title, String artist) {
+        String ti = title == null ? "" : title.trim();
+        String ar = artist == null ? "" : artist.trim();
+        if (ti.isEmpty()) return;
+        for (String[] v : variants) if (v[0].equals(ti) && v[1].equals(ar)) return;
+        variants.add(new String[]{ti, ar});
+    }
+
+    private static String cleanTitle(String title) {
+        if (title == null) return "";
+        String s = title;
+        s = s.replaceAll("(?i)\\s*[-\\(\\[][^\\]\\)]*(feat\\.|ft\\.|featuring)[^\\]\\)]*[\\]\\)]", "");
+        s = s.replaceAll("(?i)\\s+-\\s+(remaster.*|live.*|optimized.*|karaoke.*|instrumental.*|sped up.*|slowed.*|8d.*)$", "");
+        s = s.replaceAll("(?i)\\s*\\(\\s*(remaster.*|live.*|karaoke.*|instrumental.*|sped up.*|slowed.*|explicit.*|dirty.*|clean.*|radio edit.*|extended.*)\\)", "");
+        s = s.replaceAll("(?i)\\s+(feat\\.|ft\\.|featuring)\\s+.*$", "");
+        s = s.replaceAll("\\s+", " ").trim();
+        return s.isEmpty() ? title.trim() : s;
+    }
+
+    private static String cleanArtist(String artist) {
+        if (artist == null) return "";
+        String s = artist.split("(?i)\\s+(feat\\.|ft\\.|featuring|with)\\s+")[0];
+        s = s.split(",")[0].split(" & ")[0].trim();
+        return s;
+    }
+
+    private double scoreCandidate(JSONObject o, Track t) {
+        double score = 0;
+        String candTitle = norm(optString(o, "trackName") == null ? "" : optString(o, "trackName"));
+        String myTitle = norm(t.title);
+        score += 50 * jaccard(candTitle, myTitle);
+        String candArtist = norm(optString(o, "artistName") == null ? "" : optString(o, "artistName"));
+        String myArtist = norm(cleanArtist(t.artist));
+        if (!myArtist.isEmpty()) score += 30 * jaccard(candArtist, myArtist);
+        else score += 10;
+        long dur = o.optLong("duration", 0) * 1000L;
+        if (t.durationMs > 3000 && dur > 0) {
+            long diffSec = Math.abs(dur - t.durationMs) / 1000;
+            if (diffSec <= 2) score += 20;
+            else if (diffSec <= 5) score += 12;
+            else if (diffSec <= 10) score += 4;
+            else score -= Math.min(40, diffSec);
+        }
+        return score;
+    }
+
+    private static double jaccard(String a, String b) {
+        java.util.Set<String> sa = tokenSet(a);
+        java.util.Set<String> sb = tokenSet(b);
+        if (sa.isEmpty() || sb.isEmpty()) return 0;
+        int inter = 0;
+        for (String x : sa) if (sb.contains(x)) inter++;
+        int union = sa.size() + sb.size() - inter;
+        return union == 0 ? 0 : (double) inter / (double) union;
+    }
+
+    private static java.util.Set<String> tokenSet(String s) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (s != null) for (String tok : s.split("\\s+")) if (!tok.isEmpty()) out.add(tok);
+        return out;
     }
 
     private static String optString(JSONObject o, String k) {

@@ -81,6 +81,21 @@ publishes `LyricsGlow.apk` to the `apk-latest` GitHub Release.
 No analytics, no ads, no tracking, no account. Lyrics lookups send only the song
 title, artist and duration to LRCLIB. Settings and cached lyrics stay on your phone.
 
+## What's new in 1.1
+
+- **Smarter online lyrics** — metadata cleaning (feat./remastered/live/...), several
+  LRCLIB query variants, and scored candidate matching (title + artist + duration,
+  synced lyrics preferred) so the right song's lyrics are picked more reliably
+- **Deeper local detection** — your lyric folder is scanned recursively (2 levels)
+  and files are also matched by their internal `[ti:]`/`[ar:]` tags when filenames
+  are messy
+- **Lyrics source badge** — Now Playing shows where lyrics came from
+  (your files / cache / LRCLIB online / not found)
+- **Lock-screen extras** — analog clock, album-art card, lyric alignment
+  (center/left) and vertical position controls in the theme engine
+- **10 fonts** (families + weights/styles), home widget visualizer bars and a
+  fourth "my theme gradient" widget background
+
 ## License
 
 Personal-use project. Lyrics sources belong to their respective owners; LRCLIB is a

@@ -381,6 +381,10 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
                         requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_PERM_LOC);
                     }
                 }));
+        extrasBox.addView(Ui.toggleRow(this, "Analog clock",
+                "Show an analog clock next to the digital one", Settings.analogClock(), Settings::setAnalogClock));
+        extrasBox.addView(Ui.toggleRow(this, "Album art card",
+                "Show the artwork card above the song title on the lock screen", Settings.albumCard(), Settings::setAlbumCard));
         extrasBox.addView(Ui.toggleRow(this, "OLED pixel shift",
                 "Gently drifts the lock-screen view to protect your panel",
                 Settings.pixelShift(), Settings::setPixelShift));
@@ -580,7 +584,10 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         String state = PlaybackState.isPlaying() ? "▶ playing" : "❚❚ paused";
         String src = appLabel(t.packageName);
         String pos = Ui.formatMs(PlaybackState.positionMs()) + " / " + Ui.formatMs(t.durationMs);
-        String lyrics = PlaybackState.lines != null && !PlaybackState.lines.isEmpty() ? "" : " · finding lyrics…";
+        String lyricsSrc = PlaybackState.lyricsSource;
+        String lyrics = PlaybackState.lines != null && !PlaybackState.lines.isEmpty()
+                ? (lyricsSrc == null || lyricsSrc.isEmpty() ? "" : " · lyrics: " + lyricsSrc)
+                : " · finding lyrics…";
         nowStatus.setText(state + " · " + src + " · " + pos + lyrics);
     }
 

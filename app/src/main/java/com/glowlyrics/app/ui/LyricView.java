@@ -337,7 +337,7 @@ public class LyricView extends View {
         if (compact) {
             curTop = dp(12) + (hasPrev ? prevH + dp(4) : 0);
         } else {
-            float centerY = h * 0.46f;
+            float centerY = h * (0.46f + Settings.lyricYOffset() * 0.0016f);
             curTop = centerY - curBlockH / 2f;
         }
 
@@ -438,7 +438,7 @@ public class LyricView extends View {
         float y = blockTop;
         for (Row row : rows) {
             float baseline = y + fontSize * 1.05f + blockYOff;
-            float x = (viewW - row.width) / 2f;
+            float x = Settings.lyricAlign() == 1 ? blockLeft : (viewW - row.width) / 2f;
             float gradShift = (float) Math.sin(now * 0.00045) * dp(30);
             LinearGradient shader = new LinearGradient(blockLeft + gradShift, 0, blockRight + gradShift, 0,
                     grad, null, Shader.TileMode.CLAMP);
@@ -542,7 +542,12 @@ public class LyricView extends View {
         float s = fitSize(text, size, maxTextW, paint);
         paint.setTextSize(s);
         paint.setColor(Settings.withAlpha(0xFFFFFFFF, alpha));
-        drawCentered(canvas, text, viewW, baseline + yOff);
+        if (Settings.lyricAlign() == 1) {
+            float lx = (viewW - maxTextW) / 2f;
+            canvas.drawText(text, lx, baseline + yOff, paint);
+        } else {
+            drawCentered(canvas, text, viewW, baseline + yOff);
+        }
     }
 
     private void drawCentered(Canvas canvas, String text, int viewW, float baseline) {

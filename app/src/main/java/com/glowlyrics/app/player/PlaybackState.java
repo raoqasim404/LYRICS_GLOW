@@ -31,6 +31,7 @@ public final class PlaybackState {
     public static volatile MediaController controller;
     public static volatile List<LyricLine> lines = new ArrayList<>();
     public static volatile String lyricsKey = "";
+    public static volatile String lyricsSource = "";
 
     private static volatile long basePosMs;
     private static volatile long baseTimeMs;
@@ -60,6 +61,7 @@ public final class PlaybackState {
         controller = null;
         lines = new ArrayList<>();
         lyricsKey = "";
+        lyricsSource = "";
         hasRealTiming = false;
         notifyTrack(null);
         notifyPlayback();
@@ -77,7 +79,12 @@ public final class PlaybackState {
     }
 
     public static void setLyrics(String key, List<LyricLine> newLines) {
+        setLyrics(key, newLines, "");
+    }
+
+    public static void setLyrics(String key, List<LyricLine> newLines, String source) {
         lyricsKey = key == null ? "" : key;
+        lyricsSource = source == null ? "" : source;
         lines = newLines == null ? new ArrayList<LyricLine>() : newLines;
         final List<LyricLine> snapshot = lines;
         MAIN.post(() -> {
