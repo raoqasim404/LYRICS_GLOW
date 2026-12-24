@@ -620,7 +620,7 @@ public class LyricView extends View {
         for (int i = 1; i < n - 1; i++) {
             float mx = (xs[i] + xs[i + 1]) / 2f;
             float my = (ys[i] + ys[i + 1]) / 2f;
-            path.quadraticBezierTo(xs[i], ys[i], mx, my);
+            path.quadTo(xs[i], ys[i], mx, my);
         }
         path.lineTo(xs[n - 1], ys[n - 1]);
         if (style == 6) {

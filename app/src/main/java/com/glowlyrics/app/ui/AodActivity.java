@@ -129,7 +129,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(Ui.dp(this, 20), Ui.dp(this, 26), Ui.dp(this, 20), Ui.dp(18));
+        content.setPadding(Ui.dp(this, 20), Ui.dp(this, 26), Ui.dp(this, 20), Ui.dp(this, 18));
 
         // top bar: clock / photo / weather / close
         LinearLayout top = new LinearLayout(this);

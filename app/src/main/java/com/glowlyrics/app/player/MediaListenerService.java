@@ -40,10 +40,29 @@ public class MediaListenerService extends NotificationListenerService {
         super.onCreate();
         sessionManager = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
         if (sessionManager != null) {
-            try {
-                sessionManager.addOnActiveSessionsChangedListener(
-                        controllers -> scan(controllers), handler);
-            } catch (Throwable ignored) {}
+            // Signature varies across API levels (a ComponentName-first overload was
+            // added in API 31); register reflectively, trying each known shape.
+            MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
+                    controllers -> scan(controllers);
+            ComponentName comp = new ComponentName(this, getClass());
+            Object[][] attempts = {
+                    {comp, sessionsListener, handler},
+                    {sessionsListener, comp, handler},
+                    {sessionsListener, handler},
+            };
+            Class<?>[][] signatures = {
+                    {ComponentName.class, MediaSessionManager.OnActiveSessionsChangedListener.class, Handler.class},
+                    {MediaSessionManager.OnActiveSessionsChangedListener.class, ComponentName.class, Handler.class},
+                    {MediaSessionManager.OnActiveSessionsChangedListener.class, Handler.class},
+            };
+            for (int i = 0; i < attempts.length; i++) {
+                try {
+                    MediaSessionManager.class
+                            .getMethod("addOnActiveSessionsChangedListener", signatures[i])
+                            .invoke(sessionManager, attempts[i]);
+                    break;
+                } catch (Throwable ignored) {}
+            }
         }
     }
 

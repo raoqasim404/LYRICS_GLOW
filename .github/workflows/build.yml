@@ -57,7 +57,7 @@ jobs:
             tail -120 /tmp/build.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          grep -nE "error:|\.java:[0-9]+:|FAILED|FAILURE|What went wrong|Could not resolve|Execution failed|error:" /tmp/build.log | head -45 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -nE "error:|symbol:|location:|\.java:[0-9]+:|FAILED|FAILURE|What went wrong|Could not resolve|Execution failed|incompatible|required:|found:" /tmp/build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
 
       - name: Collect APKs

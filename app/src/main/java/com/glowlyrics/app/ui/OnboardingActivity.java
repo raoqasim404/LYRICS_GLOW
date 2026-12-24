@@ -306,7 +306,7 @@ public class OnboardingActivity extends Activity {
     private boolean isListenerEnabled() {
         try {
             String enabled = android.provider.Settings.Secure.getString(getContentResolver(),
-                    android.provider.Settings.Secure.ENABLED_NOTIFICATION_LISTENERS);
+                    "enabled_notification_listeners");
             String ours = new ComponentName(this, MediaListenerService.class).flattenToString();
             return enabled != null && enabled.contains(ours);
         } catch (Throwable t) {
