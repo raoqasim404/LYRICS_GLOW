@@ -794,6 +794,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
     @Override protected void onPause() {
         handler.removeCallbacks(ticker);
         PlaybackState.removeListener(this);
+        if (previewLyric != null) previewLyric.setDemo(false);
         super.onPause();
     }
 }

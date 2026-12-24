@@ -507,17 +507,18 @@ public class LyricsService extends Service {
         private int startX, startY;
         private boolean moved;
         private boolean longFired;
-        private final Runnable longPress = () -> {
-            if (isCard && !moved) {
-                longFired = true;
-                openAodFromOverlay();
-            }
-        };
+        private final Runnable longPress;
 
         DragTouch(View view, WindowManager.LayoutParams lp, boolean isCard) {
             this.view = view;
             this.lp = lp;
             this.isCard = isCard;
+            this.longPress = () -> {
+                if (isCard && !moved) {
+                    longFired = true;
+                    openAodFromOverlay();
+                }
+            };
         }
 
         @Override public boolean onTouch(View v, MotionEvent e) {

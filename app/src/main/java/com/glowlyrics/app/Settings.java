@@ -181,7 +181,7 @@ public final class Settings {
             int[] d = Artwork.dominantColors(art, GRADIENTS[gradientPreset()]);
             if (d != null) return d;
         }
-        if (customColors()) return new int[]{customA(), customC(), customB()};
+        if (customColors()) return new int[]{customA(), customB(), customC()};
         return GRADIENTS[gradientPreset()];
     }
 

@@ -41,8 +41,8 @@ public final class VisualizerEngine {
             visualizer.setCaptureSize(cap);
             int rate = Math.max(50000, Visualizer.getMaxCaptureRate() / 2);
             visualizer.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
-                @Override public void onWaveFormDataCaptured(Visualizer v, byte[] waveform, int samplingRate) {}
-                @Override public void onFftDataCaptured(Visualizer v, byte[] fft, int samplingRate) {
+                @Override public void onWaveFormDataCapture(Visualizer v, byte[] waveform, int samplingRate) {}
+                @Override public void onFftDataCapture(Visualizer v, byte[] fft, int samplingRate) {
                     convertFft(fft);
                 }
             }, rate, false, true);

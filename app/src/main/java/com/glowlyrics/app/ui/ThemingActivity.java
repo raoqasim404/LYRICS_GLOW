@@ -194,7 +194,7 @@ public class ThemingActivity extends Activity {
         // typography + animation card
         LinearLayout animCard = Ui.card(this);
         animCard.addView(Ui.sectionTitle(this, "Type & motion"));
-        animCard.addView(chipSection("Font", Settings.FONTS, Settings.fontIndex(), idx -> {
+        animCard.addView(chipSection("Font", fontNames(), Settings.fontIndex(), idx -> {
             Settings.setFontIndex(idx);
             previewLyric.invalidate();
         }));
@@ -230,7 +230,7 @@ public class ThemingActivity extends Activity {
         }));
         int brightPct = Math.round(Settings.brightness() * 100);
         aodCard.addView(Ui.seekRow(this, "AOD brightness", 5, 100, brightPct,
-                v -> v + "%", Settings::setBrightnessFloat));
+                v -> v + "%", v -> Settings.setBrightness(v / 100f)));
         controls.addView(aodCard);
 
         TextView reset = Ui.ghostButton(this, "Reset theme to defaults", v -> {
@@ -248,6 +248,12 @@ public class ThemingActivity extends Activity {
     }
 
     private String[] names(String[] arr) { return arr; }
+
+    private String[] fontNames() {
+        String[] out = new String[Settings.FONTS.length];
+        for (int i = 0; i < out.length; i++) out[i] = Settings.FONTS[i][0];
+        return out;
+    }
 
     private void tintSwitch(Switch sw) {
         int accent = Settings.resolveColors(null)[0];
