@@ -29,6 +29,7 @@ public class OnboardingActivity extends Activity {
     private final TextView[] dots = new TextView[3];
     private TextView backBtn, nextBtn, skipBtn;
     private LinearLayout permBox;
+    private int permStep = 0;
     private LinearLayout surfacesBox;
     private int page;
 
@@ -179,28 +180,83 @@ public class OnboardingActivity extends Activity {
     private void buildPermRows() {
         if (permBox == null) return;
         permBox.removeAllViews();
-        boolean listener = isListenerEnabled();
-        permBox.addView(permCard(listener, "1 · Notification access",
-                "Lets LyricsGlow see what song is playing", "Open settings",
-                () -> openIntent(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))));
-        boolean overlay = android.provider.Settings.canDrawOverlays(this);
-        permBox.addView(permCard(overlay, "2 · Display over other apps",
-                "Powers the floating lyric bubble", "Grant",
-                () -> openIntent(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())))));
-        boolean notif = Build.VERSION.SDK_INT < 33
+
+        final boolean[] granted = new boolean[4];
+        granted[0] = isListenerEnabled();
+        granted[1] = android.provider.Settings.canDrawOverlays(this);
+        granted[2] = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        permBox.addView(permCard(notif, "3 · Notifications",
-                "Shows the current lyric line in your shade", "Allow",
+        granted[3] = Build.VERSION.SDK_INT < 34 || fsiAllowed();
+
+        final String[] titles = {
+                "Notification access",
+                "Display over other apps",
+                "Notifications",
+                "Full-screen alerts",
+        };
+        final String[] whys = {
+                "Lets LyricsGlow see which song is playing. It never reads message contents — only song title and artist.",
+                "Powers the floating lyric bubble that can hover over other apps.",
+                "Shows the current lyric line in your notification shade while music plays.",
+                "On Android 14+, lyrics can only open on your lock screen by themselves with this allowed. Without it, that one trick won't work — everything else still does.",
+        };
+        final String[] buttons = {"Open settings", "Grant", "Allow", "Open setting"};
+        final Runnable[] actions = new Runnable[]{
+                () -> openIntent(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)),
+                () -> openIntent(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()))),
                 () -> {
                     if (Build.VERSION.SDK_INT >= 33) {
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
                     }
-                }));
-        boolean fsi = Build.VERSION.SDK_INT < 34 || fsiAllowed();
-        permBox.addView(permCard(fsi, "4 · Full-screen alerts (Android 14+)",
-                "Lets lyrics open on your lock screen by themselves when the screen turns off. Without it, that one trick won't work.",
-                "Open setting", this::openFsiSettings));
+                },
+                this::openFsiSettings,
+        };
+
+        // advance past anything already granted (e.g. returning from Settings)
+        while (permStep < 4 && granted[permStep]) permStep++;
+
+        // completed / skipped steps as compact tick rows
+        for (int i = 0; i < permStep && i < 4; i++) {
+            permBox.addView(permDoneRow(granted[i], titles[i]));
+        }
+
+        if (permStep < 4) {
+            final int step = permStep;
+            permBox.addView(permCard(granted[step], (step + 1) + " of 4 · " + titles[step],
+                    whys[step], buttons[step], actions[step]));
+            TextView skip = Ui.ghostButton(this, "Skip for now", v -> {
+                permStep++;
+                buildPermRows();
+            });
+            LinearLayout.LayoutParams skipLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            skipLp.topMargin = Ui.dp(this, 10);
+            skip.setLayoutParams(skipLp);
+            permBox.addView(skip);
+        } else {
+            permBox.addView(Ui.text(this, "All set. You can change any of these later in Settings.", 13, Ui.TEXT_DIM));
+        }
+    }
+
+    private View permDoneRow(boolean granted, String title) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView tick = Ui.text(this, granted ? "✓" : "–", 15, granted ? Ui.GREEN : Ui.TEXT_FAINT, true);
+        LinearLayout.LayoutParams tickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tickLp.rightMargin = Ui.dp(this, 10);
+        row.addView(tick, tickLp);
+        TextView t = Ui.text(this, title, 14, granted ? Ui.TEXT : Ui.TEXT_DIM, true);
+        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.text(this, granted ? "On" : "Skipped", 12, granted ? Ui.GREEN : Ui.TEXT_FAINT, true));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 8);
+        lp.bottomMargin = Ui.dp(this, 8);
+        row.setLayoutParams(lp);
+        return row;
     }
 
     private boolean fsiAllowed() {
@@ -354,6 +410,7 @@ public class OnboardingActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (permBox != null) buildPermRows();
         if (permBox != null) buildPermRows();
     }
 

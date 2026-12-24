@@ -2,15 +2,27 @@ package com.glowlyrics.app.ui;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.Color;
 import android.location.Location;
 import android.location.LocationManager;
+import android.net.Uri;
 import android.media.session.MediaController;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -26,6 +38,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.glowlyrics.app.R;
 import com.glowlyrics.app.Settings;
@@ -54,8 +67,16 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private View shiftRoot;
-    private ImageView bgArt;
-    private View bgGradientView;
+    private ArtBackgroundView artBg;
+    private LinearLayout miniRow;
+    private ImageView miniArt;
+    private TextView miniTitle, miniArtist;
+    private boolean lastMiniShow;
+    private boolean controlsOverride;
+    private static final int[] NEUTRAL_BG = {0xFF262019, 0xFF17171A, 0xFF1C2026};
+    private long aodShownAt;
+    private long pausedSinceMs;
+    private boolean dimmedNow;
     private ImageView photoView;
     private TextView clockView;
     private TextView dateView;
@@ -113,13 +134,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
                     | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
         }
-        WindowManager.LayoutParams lp = win.getAttributes();
-        float bright = Settings.brightness();
-        if (Settings.batterySaver()) bright = Math.min(bright, 0.35f);
-        lp.screenBrightness = Settings.brightnessAuto()
-                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                : Math.max(0.03f, Math.min(1f, bright));
-        win.setAttributes(lp);
+        applyBrightness(-1f);
 
         buildUi();
         boolean wantDemo = getIntent() != null && getIntent().getBooleanExtra("demo", false);
@@ -137,19 +152,180 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         maybeFetchWeather();
     }
 
+    private void applyBrightness(float override) {
+        float bright = override >= 0 ? override : Settings.brightness();
+        if (override < 0 && Settings.batterySaver()) bright = Math.min(bright, 0.35f);
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = Settings.brightnessAuto() && override < 0
+                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.03f, Math.min(1f, bright));
+        getWindow().setAttributes(lp);
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            aodShownAt = SystemClock.elapsedRealtime();
+            if (dimmedNow) {
+                applyBrightness(-1f);
+                dimmedNow = false;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private final Runnable hideControlsRun = () -> {
+        controlsOverride = false;
+        if (!Settings.controlsVisible()) {
+            if (seekBlock != null) seekBlock.setVisibility(View.GONE);
+            if (controlsBlock != null) controlsBlock.setVisibility(View.GONE);
+        }
+    };
+
+    private void toggleControlsFromTap() {
+        boolean shown = seekBlock != null && seekBlock.getVisibility() == View.VISIBLE;
+        if (shown && controlsOverride) {
+            handler.removeCallbacks(hideControlsRun);
+            hideControlsRun.run();
+        } else if (seekBlock != null && controlsBlock != null) {
+            seekBlock.setVisibility(View.VISIBLE);
+            controlsBlock.setVisibility(View.VISIBLE);
+            controlsOverride = true;
+            handler.removeCallbacks(hideControlsRun);
+            handler.postDelayed(hideControlsRun, 3000);
+        }
+    }
+
+    private void applyMiniState() {
+        if (miniRow == null || lyricView == null) return;
+        boolean show = !lyricView.isDemo() && PlaybackState.hasTrack()
+                && PlaybackState.lines != null && !PlaybackState.lines.isEmpty();
+        if (show == lastMiniShow) return;
+        lastMiniShow = show;
+        miniRow.setVisibility(show ? View.VISIBLE : View.GONE);
+        int bottomVis = show ? View.GONE : View.VISIBLE;
+        if (titleView != null) titleView.setVisibility(bottomVis);
+        if (artistView != null) artistView.setVisibility(bottomVis);
+        if (show) {
+            if (albumWrap != null) albumWrap.setVisibility(View.GONE);
+        } else {
+            updateBackground(PlaybackState.track);
+        }
+    }
+
+    /** Long-press a line: render it as a clean share card. */
+    private void shareLine(String text) {
+        if (lyricView != null && lyricView.isDemo()) {
+            Toast.makeText(this, "Play a real song to share its lines", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Bitmap bmp = buildShareCard(PlaybackState.track, text);
+        if (bmp == null) {
+            shareText(text);
+            return;
+        }
+        shareBitmap(bmp, text);
+    }
+
+    private void shareText(String text) {
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, "“" + text + "”");
+        try { startActivity(Intent.createChooser(i, "Share lyric")); } catch (Throwable ignored) {}
+    }
+
+    private Bitmap buildShareCard(Track track, String lineText) {
+        try {
+            int W = 1200, H = 1500;
+            Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            c.drawColor(0xFF000000);
+            Bitmap art = track == null ? null : track.artwork;
+            if (art != null) {
+                Bitmap blurred = Artwork.blurred(art);
+                if (blurred != null) {
+                    float scale = Math.max((float) W / blurred.getWidth(), (float) H / blurred.getHeight());
+                    int sw = Math.round(blurred.getWidth() * scale);
+                    int sh = Math.round(blurred.getHeight() * scale);
+                    Rect dst = new Rect((W - sw) / 2, (H - sh) / 2, (W + sw) / 2, (H + sh) / 2);
+                    c.drawBitmap(blurred, null, dst, null);
+                }
+                c.drawColor(0xA6000000);
+            }
+            TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            tp.setTypeface(Settings.calmTypeface(LyricView.isArabicScript(lineText)));
+            tp.setColor(0xFFF5F3EE);
+            tp.setTextSize(58);
+            int margin = 140;
+            StaticLayout layout = new StaticLayout(lineText, tp, W - margin * 2,
+                    Layout.Alignment.ALIGN_CENTER, 1.15f, 0f, false);
+            float y = (H - layout.getHeight()) / 2f - 40;
+            c.save();
+            c.translate(margin, y);
+            layout.draw(c);
+            c.restore();
+            if (Settings.translateEnabled()) {
+                String tr = com.glowlyrics.app.util.Translator.get(lineText);
+                if (tr != null) {
+                    tp.setTextSize(36);
+                    tp.setColor(0x99FFFFFF);
+                    tp.setTypeface(Settings.calmTypeface(LyricView.isArabicScript(tr)));
+                    StaticLayout tl = new StaticLayout(tr, tp, W - margin * 2,
+                            Layout.Alignment.ALIGN_CENTER, 1.2f, 0f, false);
+                    c.save();
+                    c.translate(margin, y + layout.getHeight() + 36);
+                    tl.draw(c);
+                    c.restore();
+                }
+            }
+            tp.setTextSize(30);
+            tp.setColor(0x80FFFFFF);
+            tp.setTypeface(Settings.calmTypeface(false));
+            String footer = "LyricsGlow";
+            float tw = tp.measureText(footer);
+            c.drawText(footer, (W - tw) / 2f, H - 90, tp);
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void shareBitmap(Bitmap bmp, String text) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, "lyricsglow_share.png");
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LyricsGlow");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                    if (os != null) {
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+                        os.close();
+                    }
+                    values.clear();
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    getContentResolver().update(uri, values, null, null);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("image/png");
+                    i.putExtra(Intent.EXTRA_STREAM, uri);
+                    i.putExtra(Intent.EXTRA_TEXT, "“" + text + "”");
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Share lyric"));
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {}
+        shareText(text);
+    }
+
     private void buildUi() {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        bgArt = new ImageView(this);
-        bgArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bgArt.setVisibility(View.GONE);
-        root.addView(bgArt, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        bgGradientView = new View(this);
-        bgGradientView.setVisibility(View.GONE);
-        root.addView(bgGradientView, new FrameLayout.LayoutParams(
+        artBg = new ArtBackgroundView(this);
+        root.addView(artBg, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout content = new LinearLayout(this);
@@ -196,6 +372,40 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         top.addView(close);
         content.addView(top);
 
+        // compact now-playing header (appears once lyrics start)
+        miniRow = new LinearLayout(this);
+        miniRow.setOrientation(LinearLayout.HORIZONTAL);
+        miniRow.setGravity(Gravity.CENTER_VERTICAL);
+        miniRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams miniLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        miniLp.topMargin = Ui.dp(this, 12);
+        miniArt = new ImageView(this);
+        miniArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniArt.setClipToOutline(true);
+        miniArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), Ui.dp(AodActivity.this, 9));
+            }
+        });
+        miniRow.addView(miniArt, new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 30)));
+        LinearLayout miniCol = new LinearLayout(this);
+        miniCol.setOrientation(LinearLayout.VERTICAL);
+        miniTitle = Ui.text(this, "", 13, 0xFFF5F3EE, true);
+        miniTitle.setSingleLine(true);
+        miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        miniArtist = Ui.text(this, "", 11, 0x99F5F3EE);
+        miniArtist.setSingleLine(true);
+        miniArtist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        miniCol.addView(miniTitle);
+        miniCol.addView(miniArtist);
+        LinearLayout.LayoutParams miniColLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        miniColLp.leftMargin = Ui.dp(this, 10);
+        miniRow.addView(miniCol, miniColLp);
+        miniRow.setLayoutParams(miniLp);
+        content.addView(miniRow);
+
         // lyrics (middle, weighted)
         lyricView = new LyricView(this);
         lyricView.setMode(LyricView.MODE_FULL);
@@ -210,12 +420,17 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 PlaybackState.seekTo(startMs);
             }
         });
+        lyricView.setOnSwipeListener(dir -> {
+            if (!lyricView.isDemo()) transport(dir > 0 ? "next" : "prev");
+        });
+        lyricView.setOnLineLongPressListener((index, startMs, text) -> shareLine(text));
+        lyricView.setOnEmptyTapListener(this::toggleControlsFromTap);
         LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         content.addView(lyricView, lyricLp);
 
         // bottom: title + seek + controls
-        titleView = Ui.text(this, "", 16, Color.WHITE, true);
+        titleView = Ui.text(this, "", 16, 0xFFF5F3EE, true);
         titleView.setGravity(Gravity.CENTER);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -305,6 +520,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         lp.leftMargin = Ui.dp(this, 10);
         lp.rightMargin = Ui.dp(this, 10);
         b.setLayoutParams(lp);
+        Ui.pressEffect(b);
         return b;
     }
 
@@ -330,6 +546,13 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         if (lyricView.isDemo()) return;
         titleView.setText(track.title);
         artistView.setText(track.artist);
+        if (miniTitle != null) miniTitle.setText(track.title == null ? "" : track.title);
+        if (miniArtist != null) miniArtist.setText(track.artist == null ? "" : track.artist);
+        if (miniArt != null) {
+            try {
+                miniArt.setImageBitmap(track.artwork != null ? Artwork.scaled(track.artwork, 120) : null);
+            } catch (Throwable ignored) {}
+        }
         if (durViewRef != null) durViewRef.setText(Ui.formatMs(track.durationMs));
         lyricView.setColors(Settings.resolveColors(track.artwork));
         updateBackground(track);
@@ -359,21 +582,19 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         lastBgKey = key;
         int mode = Settings.bgMode();
         Bitmap art = track == null ? null : track.artwork;
-        if (mode == 0 && art != null) {
-            bgArt.setImageBitmap(Artwork.blurred(art));
-            bgArt.setVisibility(View.VISIBLE);
-            bgGradientView.setVisibility(View.GONE);
-        } else if (mode == 1) {
-            int[] cols = Settings.resolveColors(art);
-            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    Ui.darkened(cols, 0.5f));
-            bgGradientView.setBackground(g);
-            bgGradientView.setVisibility(View.VISIBLE);
-            bgArt.setVisibility(View.GONE);
-        } else {
-            bgArt.setVisibility(View.GONE);
-            bgGradientView.setVisibility(View.GONE);
+        if (artBg != null) {
+            if (mode == 2) {
+                artBg.setVisibility(View.GONE);
+            } else {
+                artBg.setVisibility(View.VISIBLE);
+                int[] cols;
+                if (art != null) {
+                    cols = Artwork.dominantColors(art, NEUTRAL_BG);
+                } else {
+                    cols = NEUTRAL_BG;
+                }
+                artBg.setColors(cols);
+            }
         }
         // photo widget
         if (Settings.photoEnabled() && Settings.clockEnabled() != false) {
@@ -432,10 +653,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 weatherView.setVisibility(w == null || w.isEmpty() ? View.GONE : View.VISIBLE);
             }
         }
-        if (!engineTried && Settings.visualizer() > 0 && VisualizerEngine.wantsRealVisualizer(this)) {
-            VisualizerEngine.get().start(this);
-            engineTried = true;
-        }
+        applyMiniState();
         // OLED pixel shift drifts the ENTIRE screen (clock, controls, lyrics)
         // a couple of dp over ~40s so no element burns in.
         if (shiftRoot != null && Settings.pixelShift()) {
@@ -453,9 +671,21 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 if (!scrubbing) seekBar.setProgress((int) (pos * 1000 / t.durationMs));
                 posView.setText(Ui.formatMs(pos));
             }
-            VisualizerEngine.get().tickFake(pos, PlaybackState.isPlaying());
-        } else {
-            VisualizerEngine.get().tickFake(System.currentTimeMillis() % 60000, true);
+        }
+
+        // lock-screen care: dim after 30s idle; close if music stays paused 90s
+        if (!lyricView.isDemo()) {
+            long nowMs = SystemClock.elapsedRealtime();
+            if (PlaybackState.isPlaying()) {
+                pausedSinceMs = 0;
+            } else {
+                if (pausedSinceMs == 0) pausedSinceMs = nowMs;
+                else if (nowMs - pausedSinceMs > 90_000) { finish(); return; }
+            }
+            if (!dimmedNow && !Settings.brightnessAuto() && aodShownAt > 0 && nowMs - aodShownAt > 30_000) {
+                applyBrightness(0.22f);
+                dimmedNow = true;
+            }
         }
     }
 
@@ -518,6 +748,9 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         super.onResume();
         PlaybackState.addListener(this);
         lyricView.setTapEnabled(Settings.tapSeek());
+        aodShownAt = SystemClock.elapsedRealtime();
+        pausedSinceMs = 0;
+        if (dimmedNow) { applyBrightness(-1f); dimmedNow = false; }
         isResumedFlag = true;
         postUiFrame();
         handler.post(this::tickUi);

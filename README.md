@@ -96,6 +96,23 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
+## What's new in 1.4 — Calm
+
+A full redesign around one idea: the words are the star.
+
+- **Calm palette**: pure black stage, warm white `#F5F3EE` sung words, 30% white unsung. No preset gradients in the text anymore — colour lives only in the background, sampled from your album art.
+- **Living background**: large soft colour blobs from the artwork drift over 20–30s and crossfade over 800ms between songs. Or pure black.
+- **Type**: Manrope (bundled), 32sp bold, left-aligned; Noto Nastaliq Urdu with right alignment for Arabic-script lyrics.
+- **Motion**: spring scroll settling in ~500ms with a 40ms-per-line cascade; the soft light sweep rides one letter wide; sung words lift 2dp and stay; long held notes swell faintly; distant lines fade and blur slightly (Android 12+).
+- **Gestures**: tap a line to jump, drag to browse (glides back after 3s), swipe sideways for prev/next song, long-press a line to share it as a clean card. Tap empty space to flash the controls (auto-hide 3s). Buttons shrink to 96% with a whisper of haptics.
+- **Mini header**: album thumb + title shrink into the top corner once lyrics start.
+- **Lock-screen care**: drifts the whole screen (burn-in), dims after 30s untouched, closes itself if music stays paused for 90s, and stops all animation when not visible.
+- **Memory**: your chosen lyrics are cached per song (work offline), and your sync offset is remembered per song. Tap-to-sync and the manual match picker remain.
+- **Bubble**: round album art that snaps to the screen edge; widget is art + current + next line only.
+- **Setup**: one permission per screen, saying why it's needed, ticked once granted.
+- Removed: visualizers, Bounce/Wave/Pulse effects, gradient presets and the font picker (the calm look is the signature now).
+- Fresh signing key (the 1.3 key lived in public repo history; the new one replaces it — 1.4 needs one clean install, then updates install over forever).
+
 ## What's new in 1.3 — the motion & reliability pass
 
 - **Frame-synced animation everywhere**: the lock screen, floating overlay and previews now render on `Choreographer` at your screen's real refresh rate (60/120Hz), and stop completely when paused/settled — no more 8–10fps polling loops.

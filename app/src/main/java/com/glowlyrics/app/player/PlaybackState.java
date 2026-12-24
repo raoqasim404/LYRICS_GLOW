@@ -51,7 +51,14 @@ public final class PlaybackState {
         if (changed) {
             lines = new ArrayList<>();
             lyricsKey = "";
-            if (t != null) Settings.setLastTrack(t.title, t.artist);
+            if (t != null) {
+                Settings.setLastTrack(t.title, t.artist);
+                // restore this song's remembered sync offset, if any
+                try {
+                    Integer remembered = Settings.songOffset(t.title, t.artist);
+                    if (remembered != null) Settings.setSyncOffsetMs(remembered);
+                } catch (Throwable ignored) {}
+            }
             notifyTrack(t);
         }
     }
@@ -136,6 +143,13 @@ public final class PlaybackState {
         List<LyricLine> ls = lines;
         if (ls == null || i < 0 || i >= ls.size()) return null;
         return ls.get(i);
+    }
+
+    /** Persist the current global offset against the current song. */
+    public static void rememberOffset() {
+        try {
+            if (track != null) Settings.rememberSongOffset(track.title, track.artist, Settings.syncOffsetMs());
+        } catch (Throwable ignored) {}
     }
 
     public static void seekTo(long ms) {

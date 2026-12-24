@@ -196,15 +196,32 @@ public final class Ui {
         return col;
     }
 
+    /** Buttons shrink to 96% with a whisper of haptics when pressed. */
+    public static void pressEffect(final View v) {
+        v.setOnTouchListener((view, e) -> {
+            int a = e.getActionMasked();
+            if (a == android.view.MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Throwable ignored) {}
+            } else if (a == android.view.MotionEvent.ACTION_UP
+                    || a == android.view.MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+            }
+            return false;
+        });
+    }
+
     public static TextView primaryButton(Context c, String label, View.OnClickListener listener) {
         TextView b = text(c, label, 15, TEXT, true);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(gradientBg(Settings.resolveColors(null), 16, c));
+        b.setTextColor(0xFF000000);
+        b.setBackground(roundRect(0xFFF5F3EE, 16, c));
         int padV = dp(c, 13);
         b.setPadding(dp(c, 18), padV, dp(c, 18), padV);
         b.setClickable(true);
         b.setFocusable(true);
         if (listener != null) b.setOnClickListener(listener);
+        pressEffect(b);
         return b;
     }
 
@@ -217,17 +234,19 @@ public final class Ui {
         b.setClickable(true);
         b.setFocusable(true);
         if (listener != null) b.setOnClickListener(listener);
+        pressEffect(b);
         return b;
     }
 
     public static TextView smallButton(Context c, String label, View.OnClickListener listener) {
         TextView b = text(c, label, 12, TEXT, true);
         b.setGravity(Gravity.CENTER);
-        int[] cols = Settings.resolveColors(null);
-        b.setBackground(gradientBg(new int[]{cols[0], cols[cols.length - 1]}, 20, c));
+        b.setTextColor(0xFF000000);
+        b.setBackground(roundRect(0xFFF5F3EE, 20, c));
         b.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
         b.setClickable(true);
         if (listener != null) b.setOnClickListener(listener);
+        pressEffect(b);
         return b;
     }
 
@@ -253,6 +272,7 @@ public final class Ui {
                 chip.setPadding(dp(c, 13), dp(c, 7), dp(c, 13), dp(c, 7));
                 chip.setClickable(true);
                 chip.setOnClickListener(v -> select(idx, true));
+                pressEffect(chip);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.rightMargin = dp(c, 8);

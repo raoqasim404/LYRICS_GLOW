@@ -71,7 +71,7 @@ public class LyricsWidgetProvider extends AppWidgetProvider {
         if (next == null) next = "";
 
         Bitmap bgThemeBmp = Settings.widgetBg() == 3 ? gradientBitmap(Settings.resolveColors(art)) : null;
-        Bitmap vizBmp = Settings.visualizer() > 0 ? visualizerBitmap(track, cur, Settings.resolveColors(art)) : null;
+        Bitmap vizBmp = null; // calm widget: art + lines only
 
         for (int id : ids) {
             RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_lyrics);

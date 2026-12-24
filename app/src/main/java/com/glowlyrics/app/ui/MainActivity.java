@@ -175,7 +175,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         nowColLp.leftMargin = Ui.dp(this, 12);
         nowRow.addView(nowCol, nowColLp);
         nowCard.addView(nowRow);
-        TextView pickerBtn = Ui.ghostButton(this, "Wrong lyrics? Pick another match…", v -> openCandidatePicker());
+        TextView pickerBtn = Ui.ghostButton(this, "No lyrics, or the wrong song? Search manually…", v -> openCandidatePicker());
         LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pickLp.topMargin = Ui.dp(this, 10);
@@ -214,13 +214,13 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         LinearLayout themeCard = Ui.card(this);
         themeCard.addView(Ui.sectionTitle(this, "Make it yours"));
         TextView themeText = Ui.text(this,
-                "14 gradient presets (or your own colors / album-art colors), 7 fonts, every word & line animation and all 6 visualizers — all unlocked.",
+                "Calm black stage, warm-white words, colour from your artwork. Text size, alignment, background, brightness and translation.",
                 12, Ui.TEXT_DIM);
         LinearLayout.LayoutParams ttLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ttLp.bottomMargin = Ui.dp(this, 12);
         themeCard.addView(themeText, ttLp);
-        TextView themeBtn = Ui.primaryButton(this, "Open theme engine", v ->
+        TextView themeBtn = Ui.primaryButton(this, "Appearance & background", v ->
                 startActivity(new Intent(this, ThemingActivity.class)));
         themeCard.addView(themeBtn);
         LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(
@@ -228,7 +228,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         syncLp.topMargin = Ui.dp(this, 14);
         LinearLayout syncRow = Ui.seekRow(this, "Sync offset", -5000, 5000, Settings.syncOffsetMs(),
                 v -> (v >= 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1fs", v / 1000f),
-                v -> Settings.setSyncOffsetMs(v));
+                v -> { Settings.setSyncOffsetMs(v); PlaybackState.rememberOffset(); });
         syncRow.setLayoutParams(syncLp);
         themeCard.addView(syncRow);
         tapSyncBtn = Ui.ghostButton(this, "Fine-tune sync by tapping the beat", v -> onTapSyncTap());
@@ -268,28 +268,6 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         snLp2.topMargin = Ui.dp(this, 8);
         scriptNote.setLayoutParams(snLp2);
         themeCard.addView(scriptNote, snLp2);
-        themeCard.addView(Ui.divider(this));
-        themeCard.addView(Ui.toggleRow(this, "Translate lyrics", "Shows a translation under the current line",
-                Settings.translateEnabled(), on -> Settings.setTranslateEnabled(on)));
-        TextView langLabel = Ui.text(this, "Translate into", 14, Ui.TEXT, true);
-        LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        langLp.topMargin = Ui.dp(this, 8);
-        langLp.bottomMargin = Ui.dp(this, 8);
-        langLabel.setLayoutParams(langLp);
-        themeCard.addView(langLabel);
-        HorizontalScrollView langScroll = new HorizontalScrollView(this);
-        langScroll.setHorizontalScrollBarEnabled(false);
-        final String[] LANG_NAMES = {"Urdu", "Hindi", "English", "Spanish", "French", "German", "Portuguese", "Turkish", "Indonesian", "Russian"};
-        final String[] LANG_CODES = {"ur", "hi", "en", "es", "fr", "de", "pt", "tr", "id", "ru"};
-        int langInit = 0;
-        for (int li = 0; li < LANG_CODES.length; li++) {
-            if (LANG_CODES[li].equals(Settings.translateLang())) { langInit = li; break; }
-        }
-        Ui.ChipGroup langChips = new Ui.ChipGroup(this, LANG_NAMES, langInit,
-                idx -> Settings.setTranslateLang(LANG_CODES[idx]));
-        langScroll.addView(langChips.asView());
-        themeCard.addView(langScroll);
         TextView layoutBtn = Ui.ghostButton(this, "Edit lock-screen layout", v ->
                 startActivity(new Intent(this, LayoutActivity.class)));
         LinearLayout.LayoutParams layoutBtnLp = new LinearLayout.LayoutParams(
@@ -660,7 +638,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
             nowStatus.setText("");
             return;
         }
-        String state = PlaybackState.isPlaying() ? "▶ playing" : "❚❚ paused";
+        String state = PlaybackState.isPlaying() ? "Playing" : "Paused";
         String src = appLabel(t.packageName);
         String pos = Ui.formatMs(PlaybackState.positionMs()) + " / " + Ui.formatMs(t.durationMs);
         String lyricsSrc = PlaybackState.lyricsSource;
@@ -758,6 +736,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
             long avg = Math.round(sum / (double) tapErrors.size());
             int next = Math.max(-5000, Math.min(5000, Settings.syncOffsetMs() - (int) avg));
             Settings.setSyncOffsetMs(next);
+            PlaybackState.rememberOffset();
             tapSyncActive = false;
             tapSyncBtn.setText("Fine-tune sync by tapping the beat");
             toast("Sync adjusted — offset now " + (next >= 0 ? "+" : "") + next + " ms");
@@ -785,13 +764,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
 
     private void refreshPreviewTheme() {
         if (previewFrame == null) return;
-        int[] cols = Settings.resolveColors(null);
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                Ui.darkened(cols, 0.55f));
-        g.setCornerRadius(Ui.dp(this, 20));
-        previewFrame.setBackground(g);
-        if (previewLyric != null) previewLyric.setColors(cols);
+        previewFrame.setBackgroundColor(0xFF000000);
     }
 
     // ---------------- pickers & dialogs ----------------

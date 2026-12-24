@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.animation.ValueAnimator;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -26,6 +27,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -73,6 +75,8 @@ public class LyricsService extends Service {
 
     private FrameLayout overlayCard;
     private FrameLayout overlayBubble;
+    private ImageView bubbleArt;
+    private TextView bubbleNote;
     private LyricView overlayLyric;
     private TextView overlayTitle;
     private WindowManager.LayoutParams cardParams;
@@ -197,14 +201,6 @@ public class LyricsService extends Service {
             boolean playing = PlaybackState.isPlaying();
             long pos = PlaybackState.positionMs();
 
-            if (com.glowlyrics.app.Settings.visualizer() > 0) {
-                if (!engineStarted && VisualizerEngine.wantsRealVisualizer(this)) {
-                    VisualizerEngine.get().start(this);
-                    engineStarted = true;
-                }
-                if (!com.glowlyrics.app.Settings.batterySaver()) VisualizerEngine.get().tickFake(pos, playing);
-            }
-
             String trackKey = track == null ? "" : track.key();
             if (!trackKey.equals(lastTrackKey)) {
                 lastTrackKey = trackKey;
@@ -216,6 +212,7 @@ public class LyricsService extends Service {
                         overlayLyric.setLines(PlaybackState.lines);
                     }
                     if (overlayTitle != null) overlayTitle.setText(track.title);
+                    refreshBubbleArt();
                 }
                 refreshNotification();
                 LyricsWidgetProvider.updateAll(this);
@@ -422,7 +419,7 @@ public class LyricsService extends Service {
         overlayLyric.setMode(LyricView.MODE_COMPACT);
         overlayLyric.setColors(colors);
         overlayLyric.setLines(PlaybackState.lines);
-        overlayLyric.setEmptyHint("♪");
+        overlayLyric.setEmptyHint("Play music to see lyrics glow");
         LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lyricLp.topMargin = Math.round(dp(2));
@@ -449,27 +446,80 @@ public class LyricsService extends Service {
         cardParams.y = y;
         overlayCard.setOnTouchListener(new DragTouch(overlayCard, cardParams, true));
 
-        // bubble (minimized)
+        // bubble (minimized): round album art, snaps to the screen edge
         overlayBubble = new FrameLayout(this);
         GradientDrawable bubBg = new GradientDrawable();
         bubBg.setShape(GradientDrawable.OVAL);
-        bubBg.setColors(new int[]{colors[0], colors[colors.length - 1]});
-        bubBg.setGradientType(GradientDrawable.LINEAR_GRADIENT);
+        bubBg.setColors(new int[]{0xFF2A2A32, 0xFF17171C});
         overlayBubble.setBackground(bubBg);
-        TextView note = new TextView(this);
-        note.setText("♪");
-        note.setTextColor(Color.WHITE);
-        note.setTextSize(22);
-        note.setTypeface(note.getTypeface(), android.graphics.Typeface.BOLD);
-        note.setGravity(Gravity.CENTER);
-        overlayBubble.addView(note, new FrameLayout.LayoutParams(
+        bubbleArt = new ImageView(this);
+        bubbleArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        bubbleArt.setClipToOutline(true);
+        bubbleArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        overlayBubble.addView(bubbleArt, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bubbleNote = new TextView(this);
+        bubbleNote.setText("♪");
+        bubbleNote.setTextColor(Color.WHITE);
+        bubbleNote.setTextSize(22);
+        bubbleNote.setTypeface(bubbleNote.getTypeface(), android.graphics.Typeface.BOLD);
+        bubbleNote.setGravity(Gravity.CENTER);
+        overlayBubble.addView(bubbleNote, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        refreshBubbleArt();
         int bx = com.glowlyrics.app.Settings.get().getInt("bubbleX", Math.round(dp(16)));
         int by = com.glowlyrics.app.Settings.get().getInt("bubbleY", Math.round(dp(220)));
         bubbleParams = baseParams(Math.round(dp(54)), Math.round(dp(54)));
         bubbleParams.x = bx;
         bubbleParams.y = by;
         overlayBubble.setOnTouchListener(new DragTouch(overlayBubble, bubbleParams, false));
+    }
+
+    private void refreshBubbleArt() {
+        try {
+            if (bubbleArt == null) return;
+            Track t = PlaybackState.track;
+            android.graphics.Bitmap art = t == null ? null : t.artwork;
+            if (art != null) {
+                bubbleArt.setImageBitmap(com.glowlyrics.app.util.Artwork.scaled(art, 180));
+                bubbleArt.setVisibility(View.VISIBLE);
+                if (bubbleNote != null) bubbleNote.setVisibility(View.GONE);
+            } else {
+                bubbleArt.setVisibility(View.GONE);
+                if (bubbleNote != null) bubbleNote.setVisibility(View.VISIBLE);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Animate the bubble to the nearest screen edge, then persist. */
+    private void snapBubbleToEdge() {
+        try {
+            if (bubbleParams == null || overlayBubble == null) return;
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int bw = bubbleParams.width;
+            int center = bubbleParams.x + bw / 2;
+            final int target = center < screenW / 2 ? 0 : Math.max(0, screenW - bw);
+            final int startX = bubbleParams.x;
+            if (startX == target) return;
+            ValueAnimator anim = ValueAnimator.ofInt(startX, target);
+            anim.setDuration(180);
+            anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            anim.addUpdateListener(a -> {
+                bubbleParams.x = (Integer) a.getAnimatedValue();
+                try { wm.updateViewLayout(overlayBubble, bubbleParams); } catch (Throwable ignored) {}
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    com.glowlyrics.app.Settings.get().edit()
+                            .putInt("bubbleX", target).putInt("bubbleY", bubbleParams.y).apply();
+                }
+            });
+            anim.start();
+        } catch (Throwable ignored) {}
     }
 
     private WindowManager.LayoutParams baseParams(int w, int h) {
@@ -617,6 +667,8 @@ public class LyricsService extends Service {
                     if (isCard) {
                         com.glowlyrics.app.Settings.get().edit()
                                 .putInt("overlayX", lp.x).putInt("overlayY", lp.y).apply();
+                    } else if (moved) {
+                        snapBubbleToEdge();
                     } else {
                         com.glowlyrics.app.Settings.get().edit()
                                 .putInt("bubbleX", lp.x).putInt("bubbleY", lp.y).apply();

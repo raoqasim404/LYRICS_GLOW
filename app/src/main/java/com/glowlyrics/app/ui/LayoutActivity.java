@@ -67,10 +67,7 @@ public class LayoutActivity extends Activity {
 
         // ---- phone preview ----
         preview = new FrameLayout(this);
-        int[] cols = Settings.resolveColors(null);
-        GradientDrawable g = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, Ui.darkened(cols, 0.5f));
-        preview.setBackground(g);
+        preview.setBackgroundColor(0xFF000000);
         LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 360));
         prevLp.setMargins(Ui.dp(this, 18), Ui.dp(this, 6), Ui.dp(this, 18), Ui.dp(this, 12));
@@ -145,7 +142,7 @@ public class LayoutActivity extends Activity {
         controlsRow = new LinearLayout(this);
         controlsRow.setOrientation(LinearLayout.HORIZONTAL);
         controlsRow.setGravity(Gravity.CENTER);
-        TextView fakeControls = Ui.text(this, "⏮   ▶   ⏭", 20, Ui.TEXT, true);
+        TextView fakeControls = Ui.text(this, "Previous      Play      Next", 13, Ui.TEXT, true);
         fakeControls.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 8));
         fakeControls.setBackground(Ui.roundRect(0x55000000, 24, this));
         controlsRow.addView(fakeControls);
@@ -181,11 +178,6 @@ public class LayoutActivity extends Activity {
                 Settings.albumCard(), on -> Settings.setAlbumCard(on)));
         elementsCard.addView(Ui.toggleRow(this, "Media controls", "Seek bar + prev/play/next at the bottom",
                 Settings.controlsVisible(), on -> { Settings.setControlsVisible(on); refreshPreviewVisibility(); }));
-        elementsCard.addView(Ui.toggleRow(this, "Visualizer", "Audio visualizer behind the lyrics",
-                Settings.visualizer() > 0, on -> {
-                    Settings.setVisualizer(on ? 1 : 0);
-                    if (lyricView != null) lyricView.setShowVisualizer(on);
-                }));
         controls.addView(elementsCard);
 
         LinearLayout positionCard = Ui.card(this);

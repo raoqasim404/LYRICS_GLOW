@@ -73,7 +73,7 @@ public final class Settings {
     public static final String[] WORD_EFFECTS = {"Bounce", "Sweep", "Wave", "Pulse", "Glow", "Colour Fade", "Basic"};
     public static final String[] LINE_EFFECTS = {"Fade rise", "Slide up", "Pop in", "Smooth scroll", "None"};
     public static final String[] VISUALIZERS = {"None", "Bars", "Mirror", "Wave", "Dots", "Radial", "Spectrum"};
-    public static final String[] BG_MODES = {"Blurred artwork", "Gradient", "Pure black"};
+    public static final String[] BG_MODES = {"Album colours", "Album colours", "Pure black"};
 
     // ---------- typed accessors ----------
     private static boolean b(String k, boolean d) { return p.getBoolean(k, d); }
@@ -110,7 +110,7 @@ public final class Settings {
     public static void setWordEffect(int v) { putInt("wordEffect", v); }
     public static int lineEffect() { return i("lineEffect", 0); }
     public static void setLineEffect(int v) { putInt("lineEffect", v); }
-    public static int visualizer() { return i("visualizer", 1); }
+    public static int visualizer() { return i("visualizer", 0); }
     public static void setVisualizer(int v) { putInt("visualizer", v); }
     public static int bgMode() { return i("bgMode", 0); }
     public static void setBgMode(int v) { putInt("bgMode", v); }
@@ -123,7 +123,7 @@ public final class Settings {
     public static void setAnalogClock(boolean v) { putBool("analogClock", v); }
     public static boolean albumCard() { return b("albumCard", false); }
     public static void setAlbumCard(boolean v) { putBool("albumCard", v); }
-    public static int lyricAlign() { return i("lyricAlign", 0); }
+    public static int lyricAlign() { return i("lyricAlign", 1); } // 0 center, 1 left, 2 right
     public static void setLyricAlign(int v) { putInt("lyricAlign", v); }
     public static int lyricYOffset() { int v = i("lyricYOffset", 0); return Math.max(-100, Math.min(100, v)); }
     public static void setLyricYOffset(int v) { putInt("lyricYOffset", v); }
@@ -206,25 +206,53 @@ public final class Settings {
         return r.isEmpty() || r.contains(pkg);
     }
 
-    public static Typeface typeface() {
-        int idx = fontIndex();
-        if (idx < 0 || idx >= FONTS.length) idx = 0;
+    // ---------- per-song sync offset memory ----------
+    public static String songKey(String title, String artist) {
+        String t = (title == null ? "" : title.toLowerCase(java.util.Locale.US)).replaceAll("[^a-z0-9 ]", " ").trim();
+        String a = (artist == null ? "" : artist.toLowerCase(java.util.Locale.US)).replaceAll("[^a-z0-9 ]", " ").trim();
+        return "off_" + t + "|" + a;
+    }
+    public static Integer songOffset(String title, String artist) {
+        String k = songKey(title, artist);
+        return p.contains(k) ? p.getInt(k, 0) : null;
+    }
+    public static void rememberSongOffset(String title, String artist, int v) {
+        putInt(songKey(title, artist), v);
+    }
+
+    // ---------- calm typefaces (bundled assets) ----------
+    private static Typeface manropeTf;
+    private static Typeface nastaliqTf;
+
+    private static Typeface assetTypeface(String path) {
         try {
-            if (isGoogleFont(idx)) {
-                java.io.File f = googleFontFile(idx);
-                if (f != null && f.exists()) {
-                    Typeface tf = Typeface.createFromFile(f);
-                    if (tf != null) return tf;
-                }
+            Typeface t = Typeface.createFromAsset(appCtx.getAssets(), path);
+            if (t != null) {
+                try {
+                    Typeface b = Typeface.create(t, Typeface.BOLD);
+                    if (b != null) return b;
+                } catch (Throwable ignored) {}
+                return t;
             }
-            int style = Typeface.BOLD;
-            if (FONTS[idx].length > 2) {
-                try { style = Integer.parseInt(FONTS[idx][2]); } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /** Manrope for Latin, Noto Nastaliq Urdu for Arabic-script lines. */
+    public static Typeface calmTypeface(boolean urdu) {
+        try {
+            if (urdu) {
+                if (nastaliqTf == null) nastaliqTf = assetTypeface("fonts/noto_nastaliq_urdu.ttf");
+                if (nastaliqTf != null) return nastaliqTf;
             }
-            Typeface t = Typeface.create(FONTS[idx][1], style);
-            if (t != null) return t;
+            if (manropeTf == null) manropeTf = assetTypeface("fonts/manrope.ttf");
+            if (manropeTf != null) return manropeTf;
         } catch (Throwable ignored) {}
         return Typeface.create("sans-serif", Typeface.BOLD);
+    }
+
+    public static Typeface typeface() {
+        return calmTypeface(false);
     }
 
     public static boolean isGoogleFont(int idx) {
