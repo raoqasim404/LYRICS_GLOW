@@ -4,7 +4,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.RenderEffect;
+import android.graphics.BlurMaskFilter;
+import android.graphics.MaskFilter;
 import android.graphics.Shader;
 import android.os.Build;
 import android.os.Handler;
@@ -54,7 +55,8 @@ public class LyricView extends View {
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    private final Paint blurPaint = new Paint();
+    private MaskFilter blurMask;
+    private float blurMaskRadius = -1f;
     private final float density;
     private final float scaledDensity;
 
@@ -105,6 +107,8 @@ public class LyricView extends View {
     private float touchDownX, touchDownY;
     private float touchLastX, touchLastY;
 
+    private final List<float[]> tapBands = new ArrayList<>();
+
     private final Runnable longPressRunnable = () -> {
         if (dragging || longPressListener == null) return;
         List<LyricLine> ls = activeLines();
@@ -133,7 +137,6 @@ public class LyricView extends View {
         float hDim;
     }
 
-    private final List<float[]> tapBands = new ArrayList<>();
 
     public LyricView(Context ctx) {
         super(ctx);
@@ -565,6 +568,7 @@ public class LyricView extends View {
 
         paint.setShader(null);
         paint.clearShadowLayer();
+        paint.setMaskFilter(null);
         paint.setAlpha(255);
         paint.setStyle(Paint.Style.FILL);
 
@@ -651,20 +655,25 @@ public class LyricView extends View {
                     float alpha = ceiling * (1f - 0.45f * Math.min(norm, 1.2f)) * cascadeAlpha;
                     float size = anchorM.curSize * neighborFactor() * distScale;
 
-                    boolean blurred = false;
-                    if (!compact && Build.VERSION.SDK_INT >= 31 && norm > 0.35f) {
-                        float r = Math.min(dp(6), norm * dp(5));
-                        if (r > dp(0.6f)) {
-                            try {
-                                blurPaint.setRenderEffect(RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
-                                canvas.saveLayer(null, blurPaint);
-                                blurred = true;
-                            } catch (Throwable ignored) {}
+                    // depth cue: distant lines soften slightly (glyph-mask blur)
+                    MaskFilter prevMask = null;
+                    if (!compact && norm > 0.35f) {
+                        float r = Math.min(dp(5), norm * dp(4));
+                        if (r > dp(0.5f)) {
+                            prevMask = paint.getMaskFilter();
+                            if (blurMask == null || Math.abs(r - blurMaskRadius) > dp(1)) {
+                                blurMask = new BlurMaskFilter(r, BlurMaskFilter.Blur.NORMAL);
+                                blurMaskRadius = r;
+                            }
+                            paint.setMaskFilter(blurMask);
                         }
                     }
-                    drawDimLine(canvas, line, w, padX, top + cascadeY + size * baselineFactor(line),
-                            size, maxTextW, alpha, pos, now, isPlaying);
-                    if (blurred) canvas.restore();
+                    try {
+                        drawDimLine(canvas, line, w, padX, top + cascadeY + size * baselineFactor(line),
+                                size, maxTextW, alpha, pos, now, isPlaying);
+                    } finally {
+                        if (prevMask != null || paint.getMaskFilter() != null) paint.setMaskFilter(prevMask);
+                    }
                     tapBands.add(new float[]{top, top + hh, i, line.startMs});
                 }
             }
