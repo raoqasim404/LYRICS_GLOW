@@ -163,7 +163,7 @@ public class OnboardingActivity extends Activity {
     private void buildPage2() {
         LinearLayout p = pages[1];
         p.addView(eyebrow("Setup"));
-        p.addView(bigTitle("Three quick\npermissions"));
+        p.addView(bigTitle("Quick permissions\nthat matter"));
         p.addView(body("LyricsGlow never reads your messages or other notifications. It only looks at the song title and artist in Android’s media controls, so it can find the matching lyrics."));
         ScrollView sv = new ScrollView(this);
         permBox = new LinearLayout(this);
@@ -197,6 +197,31 @@ public class OnboardingActivity extends Activity {
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
                     }
                 }));
+        boolean fsi = Build.VERSION.SDK_INT < 34 || fsiAllowed();
+        permBox.addView(permCard(fsi, "4 · Full-screen alerts (Android 14+)",
+                "Lets lyrics open on your lock screen by themselves when the screen turns off. Without it, that one trick won't work.",
+                "Open setting", this::openFsiSettings));
+    }
+
+    private boolean fsiAllowed() {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            return nm != null && nm.canUseFullScreenIntent();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void openFsiSettings() {
+        Intent i = new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT",
+                Uri.parse("package:" + getPackageName()));
+        try {
+            startActivity(i);
+        } catch (Throwable t) {
+            openIntent(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        }
     }
 
     private View permCard(boolean granted, String title, String subtitle, String buttonLabel, Runnable action) {

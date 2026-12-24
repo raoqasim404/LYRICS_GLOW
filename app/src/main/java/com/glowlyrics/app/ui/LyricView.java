@@ -3,31 +3,39 @@ package com.glowlyrics.app.ui;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.AttributeSet;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 
 import com.glowlyrics.app.Settings;
 import com.glowlyrics.app.model.LyricLine;
+import com.glowlyrics.app.player.PlaybackState;
+import com.glowlyrics.app.util.Translator;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * The glowing lyric surface. Draws previous / current / next lines with
- * word-by-word karaoke timing, gradient text, line entrance animation and
- * an optional audio visualizer behind the words.
+ * The glowing lyric surface - v1.3 motion engine.
  *
- * Word effects: 0 Bounce, 1 Karaoke sweep, 2 Wave, 3 Pulse, 4 Glow, 5 Fade, 6 Basic.
- * Line effects: 0 Fade rise, 1 Slide up, 2 Pop in, 3 None.
+ *  - Driven by Choreographer: one frame callback per display refresh (60/120Hz),
+ *    posted only while something is actually animating (playing, demo, spring
+ *    settling, line entrance). Paused + settled = zero redraws, zero battery.
+ *  - The lyric column is ONE spring-driven scroll: size and opacity fall off
+ *    smoothly with pixel distance from the active line, so lines never jump.
+ *  - Signature word effect "Sweep": a soft-edged band of light travels through
+ *    each word as it is sung, leaving a gentle glow that fades behind it.
+ *  - Instrumental gaps render as three breathing dots that fill with progress.
+ *
+ * Word effects: 0 Bounce, 1 Sweep, 2 Wave, 3 Pulse, 4 Glow, 5 Colour Fade, 6 Basic.
+ * Line effects: 0 Fade rise, 1 Slide up, 2 Pop in, 3 Smooth scroll, 4 None.
  * Visualizers : 0 None, 1 Bars, 2 Mirror, 3 Wave, 4 Dots, 5 Radial, 6 Spectrum.
  */
 public class LyricView extends View {
@@ -38,20 +46,24 @@ public class LyricView extends View {
     public static final int MODE_FULL = 0;
     public static final int MODE_COMPACT = 1;
 
-    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
-
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final float density;
-    private final Runnable demoTicker = new Runnable() {
-        @Override public void run() {
-            if (demo && isAttachedToWindow()) {
-                invalidate();
-                HANDLER.postDelayed(this, 33);
-            }
+
+    // ---- frame loop ----
+    private final Choreographer choreographer = Choreographer.getInstance();
+    private boolean framePosted;
+    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameTimeNanos) {
+            framePosted = false;
+            if (!isAttachedToWindow()) return;
+            invalidate();
+            if (needsRedraw()) postFrame();
         }
     };
 
+    // ---- data ----
     private List<LyricLine> lines = new ArrayList<>();
+    private List<LyricLine> sourceLines; // identity ref for PlaybackState binding
     private long positionMs;
     private boolean playing = true;
     private boolean demo;
@@ -63,9 +75,30 @@ public class LyricView extends View {
     private OnLineTapListener lineTapListener;
     private String emptyHint = "Play music to see lyrics glow";
 
-    private int lastIndex = Integer.MIN_VALUE;
-    private long animStartMs;
-    private float lastLinesHeight = -1;
+    // ---- animation state ----
+    private int lastDrawnIdx = Integer.MIN_VALUE;
+    private int lastAnchor = Integer.MIN_VALUE;
+    private long lineChangeMs;
+    private long lastDrawMs;
+    private float scrollY;      // spring offset of the whole column (0 = settled)
+    private float scrollVel;
+    private boolean springSettled = true;
+    private boolean snapNext = true;
+    private boolean lastPlayingNow = true;
+
+    // ---- caches ----
+    private final IdentityHashMap<LyricLine, List<LyricLine.Word>> synthCache = new IdentityHashMap<>();
+    private final IdentityHashMap<LyricLine, Measure> measures = new IdentityHashMap<>();
+    private int measureW = -1;
+    private float measureScale = -1f;
+    private int measureFont = -1;
+    private int measureMode = -1;
+
+    private static class Measure {
+        float curSize;
+        float hCur;
+        float hDim;
+    }
 
     // tap bands rebuilt every draw: [y0, y1, lineIndex, startMs]
     private final List<float[]> tapBands = new ArrayList<>();
@@ -74,59 +107,107 @@ public class LyricView extends View {
     public LyricView(Context ctx, AttributeSet attrs) { super(ctx, attrs); density = getResources().getDisplayMetrics().density; }
 
     public void setMode(int mode) { this.mode = mode; }
-    public void setShowVisualizer(boolean v) { this.showVisualizer = v; }
+    public void setShowVisualizer(boolean v) { this.showVisualizer = v; invalidate(); }
     public void setTapEnabled(boolean v) { this.tapEnabled = v; }
     public void setOnLineTapListener(OnLineTapListener l) { this.lineTapListener = l; }
     public void setEmptyHint(String h) { this.emptyHint = h; }
     public void setColors(int[] c) { this.colors = c; invalidate(); }
 
     public void setLines(List<LyricLine> newLines) {
+        sourceLines = newLines;
         lines = newLines == null ? new ArrayList<LyricLine>() : new ArrayList<>(newLines);
-        lastIndex = Integer.MIN_VALUE;
+        measures.clear();
+        synthCache.clear();
+        lastDrawnIdx = Integer.MIN_VALUE;
+        lastAnchor = Integer.MIN_VALUE;
+        snapNext = true;
         requestLayout();
         invalidate();
+        kickLoop();
     }
+
+    private long lastFedPos = Long.MIN_VALUE;
 
     public void setPositionMs(long pos) {
-        positionMs = pos;
-        if (!demo) invalidate();
+        // Hosts feed this every frame; only wake the loop when the position
+        // actually moved, so a paused+settled view draws nothing at all.
+        if (demo || pos != lastFedPos) {
+            positionMs = pos;
+            lastFedPos = pos;
+            kickLoop();
+        }
     }
 
-    public void setPlaying(boolean p) { playing = p; }
+    public void setPlaying(boolean p) {
+        if (p != playing) {
+            playing = p;
+            kickLoop();
+        }
+    }
 
     public void setDemo(boolean d) {
         demo = d;
         if (d) {
             demoStartMs = SystemClock.elapsedRealtime();
-            lastIndex = Integer.MIN_VALUE;
-            HANDLER.removeCallbacks(demoTicker);
-            HANDLER.post(demoTicker);
-        } else {
-            HANDLER.removeCallbacks(demoTicker);
+            lastDrawnIdx = Integer.MIN_VALUE;
+            lastAnchor = Integer.MIN_VALUE;
+            snapNext = true;
         }
         invalidate();
+        kickLoop();
     }
 
     public boolean isDemo() { return demo; }
-    public boolean isPlayingNow() { return playing; }
+    public boolean isPlayingNow() { return lastPlayingNow; }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (demo) { HANDLER.removeCallbacks(demoTicker); HANDLER.post(demoTicker); }
+        kickLoop();
     }
 
     @Override protected void onDetachedFromWindow() {
-        HANDLER.removeCallbacks(demoTicker);
+        choreographer.removeFrameCallback(frameCallback);
+        framePosted = false;
         super.onDetachedFromWindow();
     }
 
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == View.VISIBLE) kickLoop();
+    }
+
+    private void kickLoop() { postFrame(); }
+
+    private void postFrame() {
+        if (isAttachedToWindow() && !framePosted) {
+            framePosted = true;
+            choreographer.postFrameCallback(frameCallback);
+        }
+    }
+
+    private boolean boundToPlayback() {
+        return !demo && sourceLines != null && sourceLines == PlaybackState.lines;
+    }
+
+    private boolean needsRedraw() {
+        if (demo) return true;
+        if (lastPlayingNow) return true;
+        if (!springSettled) return true;
+        return SystemClock.elapsedRealtime() - lineChangeMs < 900;
+    }
+
     // ---------------- demo song (original placeholder lines, looped) ----------------
-    private static List<LyricLine> demoLines() {
+
+    private static final List<LyricLine> DEMO_LINES = buildDemoLines();
+    private static final long DEMO_TOTAL = computeDemoTotal(DEMO_LINES);
+
+    private static List<LyricLine> buildDemoLines() {
         String[] texts = {
                 "Turn the lights down low tonight",
                 "Let the rhythm pull you closer",
                 "Every word is glowing brighter",
                 "Sing it like you mean it",
+                "", // instrumental gap - shows the breathing dots
                 "Feel the melody carry you home",
                 "And the night turns into gold",
                 "Every heartbeat keeps the tempo",
@@ -137,50 +218,55 @@ public class LyricView extends View {
         for (String s : texts) {
             LyricLine l = new LyricLine();
             l.startMs = t;
-            l.endMs = t + 3400;
+            long dur = s.isEmpty() ? 3000 : 3400;
+            l.endMs = t + dur;
             l.text = s;
             out.add(l);
-            t += 3400;
+            t += dur;
         }
         return out;
     }
 
+    private static long computeDemoTotal(List<LyricLine> dl) {
+        return dl.get(dl.size() - 1).endMs + 1600;
+    }
+
     private long demoPosition() {
-        List<LyricLine> dl = demoLines();
-        long total = dl.get(dl.size() - 1).endMs + 1600;
-        long p = (SystemClock.elapsedRealtime() - demoStartMs) % total;
+        long p = (SystemClock.elapsedRealtime() - demoStartMs) % DEMO_TOTAL;
         return p < 0 ? 0 : p;
     }
 
-    // ---------------- measuring helpers ----------------
+    // ---------------- measuring ----------------
 
     private float dp(float v) { return v * density; }
+    private boolean isCompact() { return mode == MODE_COMPACT; }
 
     private List<LyricLine.Word> effectiveWords(LyricLine line) {
+        if (line.words != null && !line.words.isEmpty()) return line.words;
+        List<LyricLine.Word> cached = synthCache.get(line);
+        if (cached != null) return cached;
         List<LyricLine.Word> out = new ArrayList<>();
-        if (line.words != null && !line.words.isEmpty()) {
-            out.addAll(line.words);
-            return out;
-        }
         String text = line.text == null ? "" : line.text.trim();
-        if (text.isEmpty()) return out;
-        String[] toks = text.split("\\s+");
-        long totalWeight = 0;
-        for (String t : toks) totalWeight += t.length() + 1;
-        if (totalWeight <= 0) totalWeight = 1;
-        long span = Math.max(400, line.endMs - line.startMs);
-        long elapsedWeight = 0;
-        for (String tok : toks) {
-            long wStart = line.startMs + Math.round((double) span * elapsedWeight / (double) totalWeight);
-            elapsedWeight += tok.length() + 1;
-            long wEnd = line.startMs + Math.round((double) span * elapsedWeight / (double) totalWeight);
-            LyricLine.Word word = new LyricLine.Word();
-            word.text = tok;
-            word.startMs = wStart;
-            word.endMs = Math.max(wStart + 80, wEnd);
-            word.hasTiming = true;
-            out.add(word);
+        if (!text.isEmpty()) {
+            String[] toks = text.split("\\s+");
+            long totalWeight = 0;
+            for (String t : toks) totalWeight += t.length() + 1;
+            if (totalWeight <= 0) totalWeight = 1;
+            long span = Math.max(400, line.endMs - line.startMs);
+            long elapsedWeight = 0;
+            for (String tok : toks) {
+                long wStart = line.startMs + Math.round((double) span * elapsedWeight / (double) totalWeight);
+                elapsedWeight += tok.length() + 1;
+                long wEnd = line.startMs + Math.round((double) span * elapsedWeight / (double) totalWeight);
+                LyricLine.Word word = new LyricLine.Word();
+                word.text = tok;
+                word.startMs = wStart;
+                word.endMs = Math.max(wStart + 80, wEnd);
+                word.hasTiming = true;
+                out.add(word);
+            }
         }
+        synthCache.put(line, out);
         return out;
     }
 
@@ -190,7 +276,7 @@ public class LyricView extends View {
         float width;
     }
 
-    private List<Row> splitRows(List<LyricLine.Word> words, float fontSize, float maxWidth, Paint p) {
+    private List<Row> splitRows(List<LyricLine.Word> words, float maxWidth, Paint p) {
         float spaceW = p.measureText(" ");
         List<Row> rows = new ArrayList<>();
         Row cur = new Row();
@@ -214,6 +300,7 @@ public class LyricView extends View {
         if (text == null || text.isEmpty()) return desired;
         float size = desired;
         int guard = 0;
+        p.setTextSize(size);
         while (p.measureText(text) > maxWidth && size > desired * 0.45f && guard++ < 24) {
             size *= 0.92f;
             p.setTextSize(size);
@@ -221,40 +308,72 @@ public class LyricView extends View {
         return size;
     }
 
-    // ---------------- drawing ----------------
+    private float baseCurSize() { return dp(isCompact() ? 19 : 30) * Settings.textScale(); }
+    private float neighborFactor() { return isCompact() ? 0.72f : 0.62f; }
+    private float lineGapPx() { return dp(isCompact() ? 6 : 10); }
 
-    @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        super.onMeasure(widthSpec, heightSpec);
-        if (mode == MODE_COMPACT) {
-            int w = MeasureSpec.getSize(widthSpec);
-            if (w > 0) {
-                float h = desiredHeight(w);
-                int want = Math.round(h);
-                int hh = MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY
-                        ? MeasureSpec.getSize(heightSpec) : want;
-                setMeasuredDimension(MeasureSpec.getSize(widthSpec), hh);
-            }
+    private Measure measureFor(LyricLine line, int widthPx) {
+        int w = Math.max(1, widthPx);
+        float scale = Settings.textScale();
+        int font = Settings.fontIndex();
+        if (w != measureW || scale != measureScale || font != measureFont || mode != measureMode) {
+            measures.clear();
+            measureW = w;
+            measureScale = scale;
+            measureFont = font;
+            measureMode = mode;
         }
+        Measure m = measures.get(line);
+        if (m != null) return m;
+        m = new Measure();
+        float padX = dp(isCompact() ? 16 : 24);
+        float maxTextW = Math.max(dp(40), w - padX * 2);
+        paint.setTypeface(Settings.typeface());
+        float size = baseCurSize();
+        List<Row> rows = splitRows(effectiveWords(line), maxTextW, paintAt(size));
+        int guard = 0;
+        while (rows.size() > 2 && guard++ < 6) {
+            size *= 0.88f;
+            paint.setTextSize(size);
+            rows = splitRows(effectiveWords(line), maxTextW, paint);
+        }
+        m.curSize = size;
+        float h = rows.size() * size * 1.28f;
+        // reserve room for the translation strip when one is already available
+        if (Settings.translateEnabled() && line.text != null && !line.text.trim().isEmpty()
+                && Translator.get(line.text) != null) {
+            h += size * 0.62f;
+        }
+        m.hCur = h;
+        m.hDim = size * neighborFactor() * 1.28f;
+        measures.put(line, m);
+        return m;
     }
 
-    private float desiredHeight(int widthPx) {
-        List<LyricLine> ls = demo ? demoLines() : lines;
-        float padX = dp(16);
-        float curSize = dp(19) * Settings.textScale();
-        paint.setTypeface(Settings.typeface());
-        paint.setTextSize(curSize);
-        int idx = currentIndex(ls, demo ? demoPosition() : positionMs);
-        float h = dp(12);
-        if (idx > 0) h += curSize * 0.9f;
-        if (idx >= 0 && idx < ls.size()) {
-            List<LyricLine.Word> words = effectiveWords(ls.get(idx));
-            List<Row> rows = splitRows(words, curSize, widthPx - padX * 2, paint);
-            h += rows.size() * curSize * 1.28f;
-        } else {
-            h += curSize * 1.28f;
-        }
-        if (idx + 1 < ls.size()) h += curSize * 0.72f * 1.28f;
-        return h + dp(10);
+    private Paint paintAt(float size) {
+        paint.setTextSize(size);
+        return paint;
+    }
+
+    private float heightFor(LyricLine line, boolean current, int widthPx) {
+        Measure m = measureFor(line, widthPx);
+        return current ? m.hCur : m.hDim;
+    }
+
+    // ---------------- layout helpers ----------------
+
+    private List<LyricLine> activeLines() { return demo ? DEMO_LINES : lines; }
+
+    private long activePosition() {
+        if (demo) return demoPosition();
+        if (boundToPlayback()) return PlaybackState.positionMs();
+        return positionMs;
+    }
+
+    private boolean activePlaying() {
+        if (demo) return true;
+        if (boundToPlayback()) return PlaybackState.isPlaying();
+        return playing;
     }
 
     private int currentIndex(List<LyricLine> ls, long pos) {
@@ -265,183 +384,323 @@ public class LyricView extends View {
         return idx;
     }
 
+    /** Signed center offset of line i relative to the anchor line, from cached heights. */
+    private float relCenter(List<LyricLine> ls, int anchor, int i, int widthPx) {
+        if (i == anchor) return 0f;
+        float gap = lineGapPx();
+        if (i > anchor) {
+            float c = 0f;
+            for (int k = anchor; k < i; k++) {
+                c += heightFor(ls.get(k), k == anchor, widthPx) / 2f + gap
+                        + heightFor(ls.get(k + 1), false, widthPx) / 2f;
+            }
+            return c;
+        }
+        float c = 0f;
+        for (int k = anchor; k > i; k--) {
+            c += heightFor(ls.get(k), k == anchor, widthPx) / 2f + gap
+                    + heightFor(ls.get(k - 1), false, widthPx) / 2f;
+        }
+        return -c;
+    }
+
+    private void stepSpring(long now) {
+        if (springSettled) { lastDrawMs = now; return; }
+        float dt = (now - lastDrawMs) / 1000f;
+        if (dt <= 0) dt = 0.016f;
+        if (dt > 0.05f) dt = 0.05f;
+        lastDrawMs = now;
+        final float k = 150f;
+        final float c = 19f;
+        float accel = -k * scrollY - c * scrollVel;
+        scrollVel += accel * dt;
+        scrollY += scrollVel * dt;
+        if (Math.abs(scrollY) < 0.6f && Math.abs(scrollVel) < 6f) {
+            scrollY = 0f;
+            scrollVel = 0f;
+            springSettled = true;
+        }
+    }
+
+    // ---------------- measure spec ----------------
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        super.onMeasure(widthSpec, heightSpec);
+        if (isCompact()) {
+            int w = MeasureSpec.getSize(widthSpec);
+            if (w > 0) {
+                int want = Math.round(desiredHeight(w));
+                int hh = MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY
+                        ? MeasureSpec.getSize(heightSpec) : want;
+                setMeasuredDimension(w, hh);
+            }
+        }
+    }
+
+    private float desiredHeight(int widthPx) {
+        List<LyricLine> ls = activeLines();
+        float cur = baseCurSize();
+        if (ls.isEmpty()) return dp(12) + cur * 1.28f + dp(10);
+        int idx = currentIndex(ls, activePosition());
+        int anchor = Math.max(0, idx);
+        float h = dp(12);
+        if (anchor > 0) h += heightFor(ls.get(anchor - 1), false, widthPx) + dp(4);
+        h += heightFor(ls.get(anchor), true, widthPx);
+        if (anchor + 1 < ls.size()) h += lineGapPx() + heightFor(ls.get(anchor + 1), false, widthPx);
+        return h + dp(10);
+    }
+
+    // ---------------- drawing ----------------
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         long now = SystemClock.elapsedRealtime();
-        List<LyricLine> ls = demo ? demoLines() : lines;
-        long pos = demo ? demoPosition() : positionMs;
-        boolean isPlaying = demo || playing;
-
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
+
+        List<LyricLine> ls = activeLines();
+        long pos = activePosition();
+        boolean isPlaying = activePlaying();
+        lastPlayingNow = isPlaying;
+        stepSpring(now);
 
         int[] grad = colors != null ? colors : Settings.resolveColors(null);
         int wordEffect = Settings.wordEffect();
         int lineEffect = Settings.lineEffect();
-        Typeface typeface = Settings.typeface();
         float scale = Settings.textScale();
-        boolean compact = mode == MODE_COMPACT;
+        boolean compact = isCompact();
+        float padX = dp(compact ? 16 : 24);
+        float maxTextW = Math.max(dp(40), w - padX * 2);
 
-        paint.setTypeface(typeface);
+        paint.setTypeface(Settings.typeface());
         paint.clearShadowLayer();
+        paint.setShader(null);
+        paint.setAlpha(255);
 
-        // pixel-shift drift (OLED care) on the full surface
-        if (!compact && Settings.pixelShift()) {
-            float sx = (float) Math.sin(now / 47000.0) * dp(2.5f);
-            float sy = (float) Math.cos(now / 39000.0) * dp(2.5f);
-            canvas.translate(sx, sy);
+        if (showVisualizer) {
+            VisualizerEngine.get().tickFake(pos, isPlaying);
         }
 
         if (ls.isEmpty()) {
-            drawEmpty(canvas, w, h, grad);
+            drawEmpty(canvas, w, h, grad, now);
             return;
         }
 
         int idx = currentIndex(ls, pos);
-        if (idx != lastIndex) {
-            lastIndex = idx;
-            animStartMs = now;
+        int anchor = Math.max(0, idx);
+
+        // ---- anchor change: keep the column continuous, spring does the slide ----
+        if (anchor != lastAnchor || idx != lastDrawnIdx) {
+            if (lastAnchor != Integer.MIN_VALUE && anchor != lastAnchor) {
+                int delta = anchor - lastAnchor;
+                if (snapNext || Math.abs(delta) > 1) {
+                    scrollY = 0f;
+                    scrollVel = 0f;
+                    springSettled = true;
+                } else {
+                    // continuity: the physical line around the change must not jump
+                    float off = relCenter(ls, anchor, lastAnchor, w);
+                    scrollY -= off;
+                    springSettled = false;
+                }
+            } else if (snapNext) {
+                scrollY = 0f;
+                scrollVel = 0f;
+                springSettled = true;
+            }
+            snapNext = false;
+            lineChangeMs = now;
+            lastAnchor = anchor;
+            lastDrawnIdx = idx;
         }
-        float animDur = lineEffect == 3 ? 480f : 380f;
-        float animT = Math.min(1f, (now - animStartMs) / animDur);
-        float ease = 1f - (1f - animT) * (1f - animT) * (1f - animT);
 
-        float padX = dp(compact ? 16 : 24);
-        float maxTextW = w - padX * 2;
-        float curSize = dp(compact ? 19 : 30) * scale;
-        float lineGap = curSize * 0.28f;
-
-        // current line words + rows (shrink to at most 2 rows)
-        LyricLine curLine = (idx >= 0 && idx < ls.size()) ? ls.get(idx) : null;
-        List<LyricLine.Word> curWords = curLine == null ? new ArrayList<>() : effectiveWords(curLine);
-        paint.setTextSize(curSize);
-        List<Row> rows = splitRows(curWords, curSize, maxTextW, paint);
-        int guard = 0;
-        while (rows.size() > 2 && guard++ < 5) {
-            curSize *= 0.88f;
-            paint.setTextSize(curSize);
-            rows = splitRows(curWords, curSize, maxTextW, paint);
-        }
-        float curLineH = curSize * 1.28f;
-        float curBlockH = rows.size() * curLineH;
-
-        float prevSize = curSize * (compact ? 0.66f : 0.60f);
-        float nextSize = curSize * (compact ? 0.78f : 0.62f);
-        float prevH = prevSize * 1.28f;
-        float nextH = nextSize * 1.28f;
-
-        boolean hasPrev = idx - 1 >= 0;
-        boolean hasNext = idx + 1 < ls.size() && ls.get(idx + 1) != null;
-        boolean hasNext2 = !compact && idx + 2 < ls.size();
-
-        float curTop;
-        if (compact) {
-            curTop = dp(12) + (hasPrev ? prevH + dp(4) : 0);
-        } else {
-            float centerY = h * (0.46f + Settings.lyricYOffset() * 0.0016f);
-            curTop = centerY - curBlockH / 2f;
-        }
+        float focusY = compact
+                ? h * 0.44f
+                : h * (0.46f + Settings.lyricYOffset() * 0.0016f);
 
         if (showVisualizer && !compact) {
             int style = Settings.visualizer();
             if (style > 0) drawVisualizer(canvas, style, grad, w, h, now);
         }
 
+        Measure anchorM = measureFor(ls.get(anchor), w);
+        float anchorH = anchorM.hCur;
+
+        // entrance progress for the anchor line
+        float animDur = 420f;
+        float eid = Math.min(1f, (now - lineChangeMs) / animDur);
+        float ease = 1f - (1f - eid) * (1f - eid) * (1f - eid);
+
+        float anchorAlpha = 1f;
+        float anchorYOff = 0f;
+        float anchorScale = 1f;
+        if (idx >= 0) {
+            if (lineEffect == 0) { anchorAlpha = 0.25f + 0.75f * ease; anchorYOff = (1f - ease) * dp(10); }
+            else if (lineEffect == 1) { anchorAlpha = 0.4f + 0.6f * ease; anchorYOff = (1f - ease) * dp(30); }
+            else if (lineEffect == 2) { anchorAlpha = 0.3f + 0.7f * ease; anchorScale = 0.94f + 0.06f * ease; }
+            else if (lineEffect == 3) { anchorAlpha = 0.55f + 0.45f * ease; }
+        }
+
+        int back = compact ? 1 : 3;
+        int fwd = compact ? 1 : 3;
+        int lo = Math.max(0, anchor - back);
+        int hi = Math.min(ls.size() - 1, anchor + fwd);
+
         tapBands.clear();
 
-        // ---- previous line ----
-        if (hasPrev) {
-            LyricLine prev = ls.get(idx - 1);
-            float yTop = curTop - (compact ? dp(2) : lineGap) - prevH;
-            float yOff = lineEffect == 3 ? -ease * dp(24) : (compact ? 0 : -ease * dp(8));
-            drawDimLine(canvas, prev, w, yTop + prevSize, prevSize, maxTextW,
-                    compact ? 0.28f : 0.36f * (1f - ease * 0.25f), yOff);
-            tapBands.add(new float[]{yTop, yTop + prevH, idx - 1, prev.startMs});
+        // neighbours first (far to near), anchor on top
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = lo; i <= hi; i++) {
+                boolean isAnchor = i == anchor;
+                if (pass == 0 && isAnchor) continue;
+                if (pass == 1 && !isAnchor) continue;
+                LyricLine line = ls.get(i);
+                boolean isCurrent = isAnchor && idx >= 0;
+                float hh = isAnchor ? anchorM.hCur : measureFor(line, w).hDim;
+                float centerY = focusY + relCenter(ls, anchor, i, w) + scrollY;
+                float top = centerY - hh / 2f;
+                if (top + hh < -dp(10) || top > h + dp(10)) continue;
+
+                float norm = anchorH > 0 ? Math.abs(centerY - focusY) / Math.max(1f, anchorH) : 0f;
+                float distScale = 1f - 0.16f * Math.min(norm, 1.8f);
+
+                if (isAnchor) {
+                    float a = anchorAlpha;
+                    float yOff = anchorYOff;
+                    if (!isCurrent) a *= 0.55f; // intro preview of first line
+                    drawAnchorLine(canvas, line, top + yOff, w, padX, maxTextW, pos, now,
+                            grad, wordEffect, a, Math.max(0.85f, distScale * anchorScale), isPlaying, anchorM);
+                    tapBands.add(new float[]{top, top + hh, i, line.startMs});
+                } else {
+                    float ceiling = i < anchor ? 0.55f : 0.75f;
+                    float alpha = ceiling * (1f - 0.45f * Math.min(norm, 1.2f));
+                    float size = anchorM.curSize * neighborFactor() * distScale;
+                    drawDimLine(canvas, line, w, padX, top + (isCompact() ? size * 1.05f : size * 1.02f), size, maxTextW, alpha, now, isPlaying);
+                    tapBands.add(new float[]{top, top + hh, i, line.startMs});
+                }
+            }
         }
 
-        // ---- current line block (entrance transform) ----
-        float curAlpha = 1f;
-        float curYOff = 0;
-        float curScaleT = 1f;
-        if (lineEffect == 0) { curAlpha = 0.35f + 0.65f * ease; curYOff = (1 - ease) * dp(22); }
-        else if (lineEffect == 1) { curAlpha = 0.45f + 0.55f * ease; curYOff = (1 - ease) * dp(54); }
-        else if (lineEffect == 2) { curAlpha = ease; curScaleT = 0.92f + 0.08f * ease; }
-        else if (lineEffect == 3) { curAlpha = 0.55f + 0.45f * ease; curYOff = (1 - ease) * dp(72); }
+        paint.clearShadowLayer();
+        paint.setShader(null);
+        paint.setAlpha(255);
+    }
+
+    private void drawAnchorLine(Canvas canvas, LyricLine line, float blockTop, int viewW,
+                                float padX, float maxTextW, long pos, long now,
+                                int[] grad, int wordEffect, float blockAlpha, float blockScale,
+                                boolean isPlaying, Measure m) {
+        float size = m.curSize;
+        float lineH = size * 1.28f;
+        float cx = viewW / 2f;
+        float blockCenterY = blockTop + (m.hCur) / 2f;
 
         canvas.save();
-        if (curScaleT != 1f) {
-            float cx = w / 2f;
-            float cy = curTop + curBlockH / 2f;
-            canvas.translate(cx, cy);
-            canvas.scale(curScaleT, curScaleT);
-            canvas.translate(-cx, -cy);
+        if (blockScale != 1f) {
+            canvas.translate(cx, blockCenterY);
+            canvas.scale(blockScale, blockScale);
+            canvas.translate(-cx, -blockCenterY);
         }
-        float blockLeft = padX;
-        float blockRight = w - padX;
-        if (curLine != null && curLine.isInstrumental()) {
-            float baseline = curTop + curSize * 1.05f;
-            float pulse = 0.55f + 0.25f * (float) Math.sin(now * 0.004);
-            paint.setColor(Settings.withAlpha(0xFFFFFFFF, pulse * curAlpha));
-            paint.setTextSize(curSize);
-            String dots = "♪  ♪  ♪";
-            drawCentered(canvas, dots, w, baseline);
-            tapBands.add(new float[]{curTop, curTop + curBlockH, idx, curLine.startMs});
-        } else if (curLine != null) {
-            drawCurrentWords(canvas, rows, w, curTop, curLineH, curSize, pos, now,
-                    grad, wordEffect, curAlpha, curYOff, blockLeft, blockRight, isPlaying);
-            float y = curTop;
-            for (int r = 0; r < rows.size(); r++) {
-                tapBands.add(new float[]{y, y + curLineH, idx, curLine.startMs});
-                y += curLineH;
-            }
+
+        if (line.isInstrumental()) {
+            drawBreathingDots(canvas, viewW, blockTop + lineH * 0.62f, size, line, pos, now, grad, blockAlpha, 1f);
         } else {
-            // intro: before first line starts - show it as a soft preview
-            if (!ls.isEmpty()) {
-                LyricLine first = ls.get(0);
-                float baseline = curTop + curSize * 1.05f;
-                drawDimLine(canvas, first, w, baseline, curSize * 0.9f, maxTextW, 0.4f, 0);
+            paint.setTextSize(size);
+            List<LyricLine.Word> words = effectiveWords(line);
+            List<Row> rows = splitRows(words, maxTextW, paint);
+            int guard = 0;
+            while (rows.size() > 2 && guard++ < 5) {
+                size *= 0.88f;
+                paint.setTextSize(size);
+                rows = splitRows(words, maxTextW, paint);
+            }
+            lineH = size * 1.28f;
+            drawCurrentWords(canvas, rows, viewW, blockTop, lineH, size, pos, now,
+                    grad, wordEffect, blockAlpha, padX, isPlaying);
+            // translation strip under the sung line
+            if (Settings.translateEnabled() && line.text != null && !line.text.trim().isEmpty()) {
+                final String text = line.text;
+                Translator.request(text, () -> { measures.clear(); invalidate(); kickLoop(); });
+                String tr = Translator.get(text);
+                if (tr != null) {
+                    float tSize = size * 0.42f;
+                    paint.setShader(null);
+                    paint.clearShadowLayer();
+                    paint.setTextSize(tSize);
+                    paint.setColor(Settings.withAlpha(0xFFFFFFFF, 0.78f * blockAlpha));
+                    float baseline = blockTop + rows.size() * lineH + tSize * 1.15f;
+                    if (Settings.lyricAlign() == 1) {
+                        canvas.drawText(tr, padX, baseline, paint);
+                    } else {
+                        drawCentered(canvas, tr, viewW, baseline);
+                    }
+                }
             }
         }
         canvas.restore();
-
-        // ---- next line(s) ----
-        float nextTop = curTop + curBlockH + (compact ? dp(6) : lineGap);
-        if (hasNext) {
-            LyricLine next = ls.get(idx + 1);
-            drawDimLine(canvas, next, w, nextTop + nextSize, nextSize, maxTextW, compact ? 0.55f : 0.62f, 0);
-            tapBands.add(new float[]{nextTop, nextTop + nextH, idx + 1, next.startMs});
-            if (hasNext2) {
-                LyricLine n2 = ls.get(idx + 2);
-                float t2 = nextTop + nextH + dp(2);
-                drawDimLine(canvas, n2, w, t2 + nextSize * 0.9f, nextSize * 0.9f, maxTextW, 0.34f, 0);
-            }
-        }
-
-        lastLinesHeight = curTop + curBlockH;
-        paint.clearShadowLayer();
     }
 
-    private void drawEmpty(Canvas canvas, int w, int h, int[] grad) {
+    private void drawBreathingDots(Canvas canvas, int viewW, float centerY, float fontSize,
+                                   LyricLine line, long pos, long now, int[] grad, float alpha, float dotScale) {
+        float span = Math.max(1, line.endMs - line.startMs);
+        float progress = Math.min(1f, Math.max(0f, (float) (pos - line.startMs) / (float) span));
+        float r = dp(4.5f) * dotScale;
+        float spacing = dp(19f) * dotScale;
+        float x0 = viewW / 2f - spacing;
+        paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
-        paint.setTextSize(dp(44));
-        paint.setColor(Settings.withAlpha(grad[0], 0.75f));
-        drawCentered(canvas, "♪", w, h * 0.44f);
+        paint.clearShadowLayer();
+        for (int i = 0; i < 3; i++) {
+            float cx = x0 + i * spacing;
+            float pulse = 0.5f + 0.5f * (float) Math.sin(now * 0.0042 - i * 1.15);
+            float fillF = Math.min(1f, Math.max(0f, progress * 3f - i));
+            int col = lerpColor(0xFFFFFFFF, grad[1], fillF);
+            float a = (0.22f + 0.55f * pulse * (0.35f + 0.65f * fillF)) * alpha;
+            paint.setColor(Settings.withAlpha(col, Math.min(1f, a)));
+            canvas.drawCircle(cx, centerY, r * (0.85f + 0.3f * pulse), paint);
+        }
+        paint.setTextSize(fontSize);
+    }
+
+    private static int lerpColor(int c1, int c2, float t) {
+        int a1 = (c1 >> 24) & 0xFF, r1 = (c1 >> 16) & 0xFF, g1 = (c1 >> 8) & 0xFF, b1 = c1 & 0xFF;
+        int a2 = (c2 >> 24) & 0xFF, r2 = (c2 >> 16) & 0xFF, g2 = (c2 >> 8) & 0xFF, b2 = c2 & 0xFF;
+        int a = (int) (a1 + (a2 - a1) * t), r = (int) (r1 + (r2 - r1) * t);
+        int g = (int) (g1 + (g2 - g1) * t), b = (int) (b1 + (b2 - b1) * t);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private void drawEmpty(Canvas canvas, int w, int h, int[] grad, long now) {
+        paint.setShader(null);
+        paint.clearShadowLayer();
+        float cy = h * 0.44f;
+        // a single soft ring + the breathing trio, no glyphs
+        paint.setStyle(Paint.Style.FILL);
+        float ringPulse = 0.10f + 0.04f * (float) Math.sin(now * 0.0022);
+        paint.setColor(Settings.withAlpha(grad[1], ringPulse));
+        canvas.drawCircle(w / 2f, cy, dp(46), paint);
+        LyricLine fake = new LyricLine();
+        fake.startMs = now - 900;
+        fake.endMs = now + 2100;
+        drawBreathingDots(canvas, w, cy, dp(18), fake, now, now, grad, 0.9f, 1.15f);
+        paint.setStyle(Paint.Style.FILL);
         paint.setTextSize(dp(mode == MODE_COMPACT ? 15 : 18));
         paint.setColor(Settings.withAlpha(0xFFFFFFFF, 0.55f));
-        drawCentered(canvas, emptyHint, w, h * 0.44f + dp(34));
+        drawCentered(canvas, emptyHint, w, cy + dp(64));
     }
 
     private void drawCurrentWords(Canvas canvas, List<Row> rows, int viewW, float blockTop,
                                   float lineH, float fontSize, long pos, long now,
-                                  int[] grad, int wordEffect, float blockAlpha, float blockYOff,
-                                  float blockLeft, float blockRight, boolean isPlaying) {
+                                  int[] grad, int wordEffect, float blockAlpha,
+                                  float blockLeft, boolean isPlaying) {
         float spaceW = paint.measureText(" ");
+        float blockRight = viewW - blockLeft;
         int globalIdx = 0;
         float y = blockTop;
         for (Row row : rows) {
-            float baseline = y + fontSize * 1.05f + blockYOff;
+            float baseline = y + fontSize * 1.05f;
             float x = Settings.lyricAlign() == 1 ? blockLeft : (viewW - row.width) / 2f;
-            float gradShift = (float) Math.sin(now * 0.00045) * dp(30);
+            float gradShift = (float) Math.sin(now * 0.00045) * dp(18);
             LinearGradient shader = new LinearGradient(blockLeft + gradShift, 0, blockRight + gradShift, 0,
                     grad, null, Shader.TileMode.CLAMP);
             paint.setTextSize(fontSize);
@@ -451,18 +710,18 @@ public class LyricView extends View {
                 float p = wordProgress(word, pos);
                 float wordYOff = 0;
                 float wordScale = 1f;
-                if (wordEffect == 2) { // Wave
-                    wordYOff += (float) Math.sin(now * 0.006 + globalIdx * 0.9) * dp(4.5f);
-                } else if (wordEffect == 0) { // Bounce
+                if (wordEffect == 2) { // Wave - gentle
+                    wordYOff += (float) Math.sin(now * 0.005 + globalIdx * 0.85) * dp(2.2f);
+                } else if (wordEffect == 0) { // Bounce - gentle hop while sung
                     if (p > 0 && p < 1) {
-                        wordYOff -= (float) Math.sin(p * Math.PI) * dp(9);
-                        wordScale = 1f + 0.16f * (float) Math.sin(p * Math.PI);
+                        wordYOff -= (float) Math.sin(p * Math.PI) * dp(5);
+                        wordScale = 1f + 0.07f * (float) Math.sin(p * Math.PI);
                     } else if (p <= 0 && word.startMs - pos < 260 && word.startMs - pos > 0 && isPlaying) {
                         float soon = 1f - (word.startMs - pos) / 260f;
-                        wordYOff -= soon * dp(3);
+                        wordYOff -= soon * dp(2);
                     }
-                } else if (wordEffect == 3) { // Pulse
-                    if (p > 0 && p < 1) wordScale = 1f + 0.15f * (float) Math.sin(p * Math.PI);
+                } else if (wordEffect == 3) { // Pulse - gentle
+                    if (p > 0 && p < 1) wordScale = 1f + 0.07f * (float) Math.sin(p * Math.PI);
                 }
 
                 float cx = x + ww / 2f;
@@ -475,17 +734,41 @@ public class LyricView extends View {
                     canvas.translate(-cx, -cy);
                 }
 
-                if (wordEffect == 1) { // Karaoke sweep fill
+                if (wordEffect == 1) { // Sweep - the signature effect
+                    // 1) ghost of the whole word
                     paint.setShader(null);
-                    paint.setColor(Settings.withAlpha(0xFFFFFFFF, 0.34f * blockAlpha));
+                    paint.clearShadowLayer();
+                    paint.setColor(Settings.withAlpha(0xFFFFFFFF, 0.30f * blockAlpha));
                     canvas.drawText(word.text, x, baseline, paint);
+                    // 2) gradient fill up to the sweep front (hard clip, softened by pass 3)
                     if (p > 0) {
                         canvas.save();
-                        canvas.clipRect(x - 2, baseline - fontSize * 1.1f, x + ww * Math.min(1f, p) + 2, baseline + fontSize * 0.35f);
+                        canvas.clipRect(x - 2, baseline - fontSize * 1.1f, x + ww * p + 2, baseline + fontSize * 0.35f);
                         paint.setShader(shader);
                         paint.setAlpha(Math.round(255 * blockAlpha));
                         canvas.drawText(word.text, x, baseline, paint);
                         canvas.restore();
+                    }
+                    // 3) soft-edged band of light riding the sweep front + fading afterglow
+                    float frontX = x + ww * p;
+                    float soft = ww * 0.38f + dp(7);
+                    if (p > 0 && p < 1) {
+                        LinearGradient band = new LinearGradient(frontX - soft, 0, frontX + soft, 0,
+                                new int[]{0x00FFFFFF, 0xBFFFFFFF, 0x00FFFFFF},
+                                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+                        paint.setShader(band);
+                        paint.setAlpha(Math.round(255 * 0.85f * blockAlpha));
+                        canvas.drawText(word.text, x, baseline, paint);
+                    }
+                    if (p >= 1) {
+                        float since = Math.min(1f, Math.max(0f, 1f - (pos - word.endMs) / 700f));
+                        if (since > 0.02f) {
+                            paint.setShader(shader);
+                            paint.setShadowLayer(dp(12), 0, 0, Settings.withAlpha(grad[1], 0.55f * since));
+                            paint.setAlpha(Math.round(255 * (0.35f + 0.65f * since) * blockAlpha));
+                            canvas.drawText(word.text, x, baseline, paint);
+                            paint.clearShadowLayer();
+                        }
                     }
                 } else if (wordEffect == 4) { // Glow
                     boolean sung = p >= 1;
@@ -502,9 +785,9 @@ public class LyricView extends View {
                     }
                     canvas.drawText(word.text, x, baseline, paint);
                     paint.clearShadowLayer();
-                } else if (wordEffect == 5) { // Fade ramp
+                } else if (wordEffect == 5) { // Colour Fade
                     paint.setShader(shader);
-                    float a = (0.32f + 0.68f * Math.max(0, Math.min(1, p))) * blockAlpha;
+                    float a = (0.32f + 0.68f * p) * blockAlpha;
                     paint.setAlpha(Math.round(255 * Math.max(0, Math.min(1, a))));
                     canvas.drawText(word.text, x, baseline, paint);
                 } else { // Bounce / Wave / Pulse / Basic
@@ -525,6 +808,7 @@ public class LyricView extends View {
         }
         paint.setShader(null);
         paint.setAlpha(255);
+        paint.clearShadowLayer();
     }
 
     private float wordProgress(LyricLine.Word w, long pos) {
@@ -535,20 +819,29 @@ public class LyricView extends View {
         return p;
     }
 
-    private void drawDimLine(Canvas canvas, LyricLine line, int viewW, float baseline, float size,
-                             float maxTextW, float alpha, float yOff) {
-        String text = line == null || line.text == null ? "" : line.text.trim();
+    private void drawDimLine(Canvas canvas, LyricLine line, int viewW, float padX, float baseline, float size,
+                             float maxTextW, float alpha, long now, boolean isPlaying) {
         paint.setShader(null);
+        paint.clearShadowLayer();
         paint.setTextSize(size);
-        if (text.isEmpty()) text = "♪ ♪ ♪";
+        if (line.isInstrumental()) {
+            LyricLine tmp = new LyricLine();
+            tmp.startMs = line.startMs;
+            tmp.endMs = line.endMs;
+            tmp.text = "";
+            float progPos = isPlaying ? Math.min(line.endMs - 1, Math.max(line.startMs, line.startMs + (line.endMs - line.startMs) / 2)) : line.startMs;
+            drawBreathingDots(canvas, viewW, baseline - size * 0.35f, size, tmp, progPos, now,
+                    colors != null ? colors : Settings.resolveColors(null), alpha, 0.62f);
+            return;
+        }
+        String text = line.text == null ? "" : line.text.trim();
         float s = fitSize(text, size, maxTextW, paint);
         paint.setTextSize(s);
         paint.setColor(Settings.withAlpha(0xFFFFFFFF, alpha));
         if (Settings.lyricAlign() == 1) {
-            float lx = (viewW - maxTextW) / 2f;
-            canvas.drawText(text, lx, baseline + yOff, paint);
+            canvas.drawText(text, padX, baseline, paint);
         } else {
-            drawCentered(canvas, text, viewW, baseline + yOff);
+            drawCentered(canvas, text, viewW, baseline);
         }
     }
 
@@ -564,21 +857,23 @@ public class LyricView extends View {
         float[] bands = VisualizerEngine.get().bands();
         int n = bands.length;
         paint.setShader(null);
-        if (style == 5) { // Radial spokes around lyric center
+        paint.clearShadowLayer();
+        if (style == 5) { // Radial halo - kept subtle, a soft ring of light
             float cx = w / 2f, cy = h * 0.46f;
-            float baseR = dp(88);
+            float baseR = dp(96);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(dp(3.5f));
+            paint.setStrokeWidth(dp(2.5f));
             for (int i = 0; i < n; i++) {
                 double ang = (2 * Math.PI * i) / n - Math.PI / 2;
-                float len = dp(10) + bands[i] * dp(95);
+                float len = dp(8) + bands[i] * dp(80);
                 float x1 = cx + (float) Math.cos(ang) * baseR;
                 float y1 = cy + (float) Math.sin(ang) * baseR;
                 float x2 = cx + (float) Math.cos(ang) * (baseR + len);
                 float y2 = cy + (float) Math.sin(ang) * (baseR + len);
-                paint.setColor(Settings.withAlpha(grad[i % grad.length], 0.10f + bands[i] * 0.4f));
+                paint.setColor(Settings.withAlpha(grad[i % grad.length], 0.07f + bands[i] * 0.34f));
                 canvas.drawLine(x1, y1, x2, y2, paint);
             }
+            paint.setStyle(Paint.Style.FILL);
             return;
         }
         float bottom = h - dp(10);
@@ -600,9 +895,10 @@ public class LyricView extends View {
                     canvas.drawLine(x + barW / 2f, centerY, x + barW / 2f, centerY + len, paint);
                 }
             }
+            paint.setStyle(Paint.Style.FILL);
             return;
         }
-        if (style == 4) { // Dots
+        if (style == 4) { // Dots row
             float rowY = h - dp(26);
             paint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < n; i++) {
@@ -670,6 +966,7 @@ public class LyricView extends View {
             for (float[] band : tapBands) {
                 if (y >= band[0] && y <= band[1]) {
                     lineTapListener.onLineTap((int) band[2], (long) band[3]);
+                    kickLoop();
                     return true;
                 }
             }

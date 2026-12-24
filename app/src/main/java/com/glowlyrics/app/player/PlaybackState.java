@@ -96,8 +96,8 @@ public final class PlaybackState {
         });
     }
 
-    /** Interpolated playback position including user sync offset. */
-    public static long positionMs() {
+    /** Interpolated playback position WITHOUT the user sync offset. */
+    public static long positionMsRaw() {
         if (track == null || !hasRealTiming) return 0;
         long p = basePosMs;
         if (state == android.media.session.PlaybackState.STATE_PLAYING && speed > 0) {
@@ -105,10 +105,14 @@ public final class PlaybackState {
             if (delta > 0) p += (long) (delta * speed);
         }
         if (track.durationMs > 0 && p > track.durationMs) p = track.durationMs;
-        if (p < 0) p = 0;
-        p += Settings.syncOffsetMs();
-        if (p < 0) p = 0;
-        return p;
+        return Math.max(0, p);
+    }
+
+    /** Interpolated playback position including user sync offset. */
+    public static long positionMs() {
+        if (track == null || !hasRealTiming) return 0;
+        long p = positionMsRaw() + Settings.syncOffsetMs();
+        return p < 0 ? 0 : p;
     }
 
     public static boolean isPlaying() {

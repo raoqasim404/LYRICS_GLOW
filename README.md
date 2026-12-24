@@ -96,6 +96,20 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
+## What's new in 1.3 — the motion & reliability pass
+
+- **Frame-synced animation everywhere**: the lock screen, floating overlay and previews now render on `Choreographer` at your screen's real refresh rate (60/120Hz), and stop completely when paused/settled — no more 8–10fps polling loops.
+- **One spring-driven lyric column**: lines slide as a single column with size + opacity easing by distance from the active line, instead of snapping between slots.
+- **"Sweep" signature word effect**: a soft-edged band of light travels through each word as it's sung, leaving a fading glow. Bounce/Wave/Pulse were re-tuned to gentle amplitudes.
+- **Breathing-dot instrumentals**: three dots breathe and fill with progress during instrumental gaps (no more ♪ glyphs).
+- **Fixed the real-audio visualizer**: capture rate clamped to the device maximum with status checks, and FFT bytes handled as signed values (silence no longer looks like full volume).
+- **Smarter matching**: Unicode-aware title/artist normalization (Urdu, Hindi, Korean, Japanese…), no more silently showing a wrong song's lyrics, and a **"Wrong lyrics? Pick another match"** list in the Now playing card.
+- **Tap-to-sync**: tap along with the beat (4 taps) and LyricsGlow averages it into your sync offset automatically.
+- **Lock-screen care**: OLED pixel shift now drifts the ENTIRE lock screen (clock, controls, lyrics), and the frame loop fully stops when paused.
+- **Fixed signing key**: every build is signed with the same release key (`signing/`), so updates always install over the previous APK.
+- **Translations**: optional translated line under the current lyric (10 target languages).
+- Android 14+ full-screen-alert permission explained in plain language with a one-tap deep link.
+
 ## What's new in 1.2
 
 - **±5 second sync nudge**

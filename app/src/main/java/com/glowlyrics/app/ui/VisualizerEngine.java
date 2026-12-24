@@ -9,8 +9,15 @@ import com.glowlyrics.app.Settings;
 
 /**
  * Supplies 48 normalized band levels (0..1) to the visualizer painters.
- * Real FFT capture when the microphone/visualizer permission is granted,
+ * Real FFT capture when the microphone permission is granted (Accurate Mode),
  * otherwise a beat-synthesized signal derived from playback position.
+ *
+ * Platform notes that matter here:
+ *  - Capture rate must be <= Visualizer.getMaxCaptureRate() (typically 20000 mHz);
+ *    asking for more fails silently on many devices.
+ *  - FFT bytes are SIGNED Java bytes: magnitude = sqrt(re^2 + im^2) directly.
+ *    Treating them as unsigned makes silence look like full volume.
+ *  - Every setter returns a status code - check SUCCESS before trusting it.
  */
 public final class VisualizerEngine {
     public static final int BANDS = 48;
@@ -35,19 +42,45 @@ public final class VisualizerEngine {
         started = true;
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
         try {
-            visualizer = new Visualizer(0);
-            int[] range = visualizer.getCaptureSizeRange();
-            int cap = range[1];
-            visualizer.setCaptureSize(cap);
-            int rate = Math.max(50000, Visualizer.getMaxCaptureRate() / 2);
-            visualizer.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
-                @Override public void onWaveFormDataCapture(Visualizer v, byte[] waveform, int samplingRate) {}
-                @Override public void onFftDataCapture(Visualizer v, byte[] fft, int samplingRate) {
-                    convertFft(fft);
+            Visualizer v = new Visualizer(0);
+            boolean ok = true;
+
+            // Capture size: largest supported, verified.
+            try {
+                int[] range = v.getCaptureSizeRange();
+                int cap = range[1];
+                if (v.setCaptureSize(cap) != Visualizer.SUCCESS) {
+                    cap = range[0];
+                    if (v.setCaptureSize(cap) != Visualizer.SUCCESS) ok = false;
                 }
-            }, rate, false, true);
-            visualizer.setEnabled(true);
-            realActive = true;
+            } catch (Throwable ignored) {}
+
+            // Capture rate: never above the device maximum.
+            int rate = 20000;
+            try {
+                int maxRate = Visualizer.getMaxCaptureRate();
+                if (maxRate > 0) rate = Math.min(rate, maxRate);
+            } catch (Throwable ignored) {}
+            if (rate < 1000) rate = 1000;
+
+            if (ok) {
+                int rc = v.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
+                    @Override public void onWaveFormDataCapture(Visualizer vv, byte[] waveform, int samplingRate) {}
+                    @Override public void onFftDataCapture(Visualizer vv, byte[] fft, int samplingRate) {
+                        convertFft(fft);
+                    }
+                }, rate, false, true);
+                if (rc != Visualizer.SUCCESS) ok = false;
+            }
+            if (ok && v.setEnabled(true) != Visualizer.SUCCESS) ok = false;
+
+            if (ok) {
+                visualizer = v;
+                realActive = true;
+            } else {
+                try { v.release(); } catch (Throwable ignored) {}
+                realActive = false;
+            }
         } catch (Throwable t) {
             releaseQuietly();
             realActive = false;
@@ -73,10 +106,10 @@ public final class VisualizerEngine {
             float pos = (float) i / (float) BANDS;
             float warped = pos * pos * 0.75f + pos * 0.25f; // more resolution down low
             int idx = Math.min(n - 1, Math.round(warped * (n - 1)));
-            double re = fft[2 + idx * 2] & 0xFF;
-            double im = fft[3 + idx * 2] & 0xFF;
-            double reS = re - 128, imS = im - 128;
-            double mag = Math.sqrt(reS * reS + imS * imS);
+            // Java bytes are signed - that IS the FFT component value.
+            double re = fft[2 + idx * 2];
+            double im = fft[3 + idx * 2];
+            double mag = Math.sqrt(re * re + im * im);
             float level = (float) (Math.log10(1.0 + mag) * 0.42);
             if (level < 0) level = 0;
             if (level > 1) level = 1;
@@ -85,7 +118,7 @@ public final class VisualizerEngine {
         }
     }
 
-    /** Fake-but-musical levels when no real capture is available. Called on the tick. */
+    /** Fake-but-musical levels when no real capture is available. Called on the frame tick. */
     public void tickFake(long positionMs, boolean playing) {
         if (realActive) return;
         double t = positionMs;

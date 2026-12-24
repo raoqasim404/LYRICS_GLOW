@@ -232,9 +232,39 @@ public class LyricsRepository {
         return parts.length > 0 ? parts[0] : normalized;
     }
 
+    /**
+     * Unicode-aware normalization: keeps letters, digits and combining marks
+     * from EVERY script (Urdu, Hindi, Korean, Japanese, Arabic...) instead of
+     * deleting everything outside a-z. Latin diacritics are folded (é -> e)
+     * via NFD + dropping Latin combining marks; Indic vowel signs survive.
+     */
     private static String norm(String s) {
         if (s == null) return "";
-        return s.toLowerCase().replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").trim();
+        String nfd = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
+        StringBuilder sb = new StringBuilder(nfd.length());
+        int lastKept = -1;
+        for (int i = 0; i < nfd.length(); ) {
+            int cp = nfd.codePointAt(i);
+            i += Character.charCount(cp);
+            cp = Character.toLowerCase(cp);
+            int type = Character.getType(cp);
+            boolean keep;
+            if (type == Character.NON_SPACING_MARK) {
+                // fold Latin/Greek/Cyrillic accents away; keep marks for other scripts
+                keep = !(lastKept >= 0 && lastKept < 0x0250);
+            } else {
+                keep = Character.isLetterOrDigit(cp)
+                        || type == Character.COMBINING_SPACING_MARK
+                        || type == Character.ENCLOSING_MARK;
+            }
+            if (keep) {
+                sb.appendCodePoint(cp);
+                lastKept = cp;
+            } else if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') {
+                sb.append(' ');
+            }
+        }
+        return sb.toString().replaceAll("\\s+", " ").trim();
     }
 
     // ---------- cache ----------
@@ -316,6 +346,7 @@ public class LyricsRepository {
         // duration closeness. Synced lyrics are strongly preferred.
         JSONObject bestSynced = null;
         double bestSyncedScore = -1;
+        double bestSyncedTitleJac = -1;
         JSONObject bestAny = null;
         double bestAnyScore = -1;
         for (int vi = 0; vi < Math.min(3, variants.size()); vi++) {
@@ -334,7 +365,11 @@ public class LyricsRepository {
                 boolean hasPlain = plain != null && !plain.trim().isEmpty();
                 if (!hasSynced && !hasPlain) continue;
                 double score = scoreCandidate(o, t);
-                if (hasSynced && score > bestSyncedScore) { bestSyncedScore = score; bestSynced = o; }
+                if (hasSynced && score > bestSyncedScore) {
+                    bestSyncedScore = score;
+                    bestSynced = o;
+                    bestSyncedTitleJac = jaccard(norm(optString(o, "trackName")), norm(t.title));
+                }
                 if (score > bestAnyScore) { bestAnyScore = score; bestAny = o; }
             }
         }
@@ -344,8 +379,78 @@ public class LyricsRepository {
             if (synced != null && !synced.trim().isEmpty()) return synced;
             return optString(bestAny, "plainLyrics");
         }
-        if (bestSynced != null) return optString(bestSynced, "syncedLyrics");
+        // Borderline synced match: only trust it when the TITLE is a strong
+        // match. Showing the wrong song's lyrics is worse than none at all.
+        if (bestSynced != null && bestSyncedScore >= 24 && bestSyncedTitleJac >= 0.55) {
+            return optString(bestSynced, "syncedLyrics");
+        }
         return null;
+    }
+
+    /** One LRCLIB search hit, for the "wrong song? pick another match" picker. */
+    public static final class Candidate {
+        public String title = "";
+        public String artist = "";
+        public String album = "";
+        public long durationSec;
+        public boolean synced;
+        public double score;
+        public String lyricsText = "";
+    }
+
+    /** Ranked online candidates for a track (best first). Blocking IO. */
+    public List<Candidate> fetchCandidates(Track t) throws Exception {
+        List<Candidate> out = new ArrayList<>();
+        if (t == null || t.title == null || t.title.trim().isEmpty()) return out;
+        String title0 = t.title.trim();
+        String artist0 = t.artist == null ? "" : t.artist.trim();
+        List<String[]> variants = new ArrayList<>();
+        addVariant(variants, title0, artist0);
+        addVariant(variants, cleanTitle(title0), cleanArtist(artist0));
+        addVariant(variants, cleanTitle(title0), "");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int vi = 0; vi < Math.min(3, variants.size()); vi++) {
+            String[] v = variants.get(vi);
+            String url = "https://lrclib.net/api/search?track_name=" + enc(v[0])
+                    + (v[1].isEmpty() ? "" : "&artist_name=" + enc(v[1]));
+            String body = httpGet(url);
+            if (body == null) continue;
+            JSONArray arr = new JSONArray(body);
+            for (int i = 0; i < arr.length() && out.size() < 24; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || o.optBoolean("instrumental", false)) continue;
+                String synced = optString(o, "syncedLyrics");
+                String plain = optString(o, "plainLyrics");
+                boolean hasSynced = synced != null && !synced.trim().isEmpty();
+                boolean hasPlain = plain != null && !plain.trim().isEmpty();
+                if (!hasSynced && !hasPlain) continue;
+                String key = norm(optString(o, "trackName")) + "|" + norm(optString(o, "artistName"))
+                        + "|" + o.optLong("duration", 0);
+                if (!seen.add(key)) continue;
+                Candidate c = new Candidate();
+                c.title = optString(o, "trackName") == null ? "" : optString(o, "trackName");
+                c.artist = optString(o, "artistName") == null ? "" : optString(o, "artistName");
+                c.album = optString(o, "albumName") == null ? "" : optString(o, "albumName");
+                c.durationSec = o.optLong("duration", 0);
+                c.synced = hasSynced;
+                c.score = scoreCandidate(o, t);
+                c.lyricsText = hasSynced ? synced : plain;
+                out.add(c);
+            }
+        }
+        out.sort((a, b) -> Double.compare(b.score, a.score));
+        if (out.size() > 8) return new ArrayList<>(out.subList(0, 8));
+        return out;
+    }
+
+    /** Apply a user-picked candidate: cache it for this track and parse it. */
+    public List<LyricLine> applyCandidate(Track t, Candidate c) {
+        if (t == null || c == null || c.lyricsText == null || c.lyricsText.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
+        saveCache(t, c.lyricsText);
+        lastSource = "picked by you";
+        return LrcParser.parse(c.lyricsText, t.durationMs);
     }
 
     private static void addVariant(List<String[]> variants, String title, String artist) {

@@ -13,6 +13,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -51,6 +53,7 @@ import java.util.Locale;
 public class AodActivity extends Activity implements PlaybackState.Listener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout root;
+    private View shiftRoot;
     private ImageView bgArt;
     private View bgGradientView;
     private ImageView photoView;
@@ -76,12 +79,25 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     private final SimpleDateFormat dateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
     private long lastClockSecond = -1;
 
-    private final Runnable ticker = new Runnable() {
-        @Override public void run() {
+    // Frame-synced UI tick: runs at the display refresh rate while resumed,
+    // and not at all while paused - no 100ms polling, no wasted redraws.
+    private final Choreographer choreographer = Choreographer.getInstance();
+    private boolean uiFramePosted;
+    private int uiFrameCount;
+    private final Choreographer.FrameCallback uiFrame = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameTimeNanos) {
+            uiFramePosted = false;
             tickUi();
-            handler.postDelayed(this, 100);
+            if (isResumedFlag) postUiFrame();
         }
     };
+    private boolean isResumedFlag;
+    private void postUiFrame() {
+        if (!uiFramePosted) {
+            uiFramePosted = true;
+            choreographer.postFrameCallback(uiFrame);
+        }
+    }
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -137,6 +153,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout content = new LinearLayout(this);
+        shiftRoot = content;
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(Ui.dp(this, 20), Ui.dp(this, 26), Ui.dp(this, 20), Ui.dp(this, 18));
 
@@ -419,12 +436,20 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
             VisualizerEngine.get().start(this);
             engineTried = true;
         }
+        // OLED pixel shift drifts the ENTIRE screen (clock, controls, lyrics)
+        // a couple of dp over ~40s so no element burns in.
+        if (shiftRoot != null && Settings.pixelShift()) {
+            long nowMs = SystemClock.elapsedRealtime();
+            float d = getResources().getDisplayMetrics().density;
+            shiftRoot.setTranslationX((float) Math.sin(nowMs / 47000.0) * 2.5f * d);
+            shiftRoot.setTranslationY((float) Math.cos(nowMs / 39000.0) * 2.5f * d);
+        }
         if (!lyricView.isDemo()) {
             long pos = PlaybackState.positionMs();
             lyricView.setPositionMs(pos);
             lyricView.setPlaying(PlaybackState.isPlaying());
             Track t = PlaybackState.track;
-            if (t != null && t.durationMs > 0) {
+            if (t != null && t.durationMs > 0 && ((uiFrameCount++ & 1) == 0)) {
                 if (!scrubbing) seekBar.setProgress((int) (pos * 1000 / t.durationMs));
                 posView.setText(Ui.formatMs(pos));
             }
@@ -493,8 +518,8 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         super.onResume();
         PlaybackState.addListener(this);
         lyricView.setTapEnabled(Settings.tapSeek());
-        handler.removeCallbacks(ticker);
-        handler.post(ticker);
+        isResumedFlag = true;
+        postUiFrame();
         handler.post(this::tickUi);
         if (!lyricView.isDemo()) onTrackChanged(PlaybackState.track);
         clockColVisibility();
@@ -504,7 +529,9 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     }
 
     @Override protected void onPause() {
-        handler.removeCallbacks(ticker);
+        isResumedFlag = false;
+        choreographer.removeFrameCallback(uiFrame);
+        uiFramePosted = false;
         PlaybackState.removeListener(this);
         super.onPause();
     }

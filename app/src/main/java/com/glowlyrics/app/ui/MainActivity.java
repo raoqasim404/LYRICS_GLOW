@@ -2,6 +2,7 @@ package com.glowlyrics.app.ui;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -57,6 +58,9 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
     private LyricView previewLyric;
     private FrameLayout previewFrame;
     private TextView nowTitle, nowArtist, nowStatus;
+    private TextView tapSyncBtn;
+    private boolean tapSyncActive;
+    private final java.util.List<Long> tapErrors = new ArrayList<>();
     private ImageView nowArt;
     private LinearLayout setupRows;
     private LinearLayout surfacesBox;
@@ -171,6 +175,12 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         nowColLp.leftMargin = Ui.dp(this, 12);
         nowRow.addView(nowCol, nowColLp);
         nowCard.addView(nowRow);
+        TextView pickerBtn = Ui.ghostButton(this, "Wrong lyrics? Pick another match…", v -> openCandidatePicker());
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pickLp.topMargin = Ui.dp(this, 10);
+        pickerBtn.setLayoutParams(pickLp);
+        nowCard.addView(pickerBtn);
         nowCard.setClickable(true);
         nowCard.setOnClickListener(v -> openAod());
         root.addView(nowCard);
@@ -221,6 +231,20 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
                 v -> Settings.setSyncOffsetMs(v));
         syncRow.setLayoutParams(syncLp);
         themeCard.addView(syncRow);
+        tapSyncBtn = Ui.ghostButton(this, "Fine-tune sync by tapping the beat", v -> onTapSyncTap());
+        LinearLayout.LayoutParams tapLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tapLp.topMargin = Ui.dp(this, 10);
+        tapSyncBtn.setLayoutParams(tapLp);
+        themeCard.addView(tapSyncBtn);
+        TextView tapNote = Ui.text(this,
+                "Play a song, tap the button exactly when a new line should light up (4 taps). LyricsGlow averages your taps and nudges the offset for you.",
+                11, Ui.TEXT_FAINT);
+        LinearLayout.LayoutParams tapNoteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tapNoteLp.topMargin = Ui.dp(this, 6);
+        tapNote.setLayoutParams(tapNoteLp);
+        themeCard.addView(tapNote, tapNoteLp);
         themeCard.addView(Ui.divider(this));
         TextView scriptLabel = Ui.text(this, "Lyrics script", 14, Ui.TEXT, true);
         LinearLayout.LayoutParams scriptLp = new LinearLayout.LayoutParams(
@@ -244,6 +268,28 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         snLp2.topMargin = Ui.dp(this, 8);
         scriptNote.setLayoutParams(snLp2);
         themeCard.addView(scriptNote, snLp2);
+        themeCard.addView(Ui.divider(this));
+        themeCard.addView(Ui.toggleRow(this, "Translate lyrics", "Shows a translation under the current line",
+                Settings.translateEnabled(), on -> Settings.setTranslateEnabled(on)));
+        TextView langLabel = Ui.text(this, "Translate into", 14, Ui.TEXT, true);
+        LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        langLp.topMargin = Ui.dp(this, 8);
+        langLp.bottomMargin = Ui.dp(this, 8);
+        langLabel.setLayoutParams(langLp);
+        themeCard.addView(langLabel);
+        HorizontalScrollView langScroll = new HorizontalScrollView(this);
+        langScroll.setHorizontalScrollBarEnabled(false);
+        final String[] LANG_NAMES = {"Urdu", "Hindi", "English", "Spanish", "French", "German", "Portuguese", "Turkish", "Indonesian", "Russian"};
+        final String[] LANG_CODES = {"ur", "hi", "en", "es", "fr", "de", "pt", "tr", "id", "ru"};
+        int langInit = 0;
+        for (int li = 0; li < LANG_CODES.length; li++) {
+            if (LANG_CODES[li].equals(Settings.translateLang())) { langInit = li; break; }
+        }
+        Ui.ChipGroup langChips = new Ui.ChipGroup(this, LANG_NAMES, langInit,
+                idx -> Settings.setTranslateLang(LANG_CODES[idx]));
+        langScroll.addView(langChips.asView());
+        themeCard.addView(langScroll);
         TextView layoutBtn = Ui.ghostButton(this, "Edit lock-screen layout", v ->
                 startActivity(new Intent(this, LayoutActivity.class)));
         LinearLayout.LayoutParams layoutBtnLp = new LinearLayout.LayoutParams(
@@ -459,7 +505,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
 
         boolean fsi = Build.VERSION.SDK_INT < 34 || fsiAllowed();
         setupRows.addView(permRow("Full-screen alerts",
-                fsi ? "On — lock-screen lyrics can appear" : "Android 14+ asks apps to request this for lock-screen pop-ups",
+                fsi ? "On — lock-screen lyrics can appear automatically" : "OFF — lyrics won't open by themselves when your screen turns off. Tap Open to allow it.",
                 fsi, this::openFsiSettings));
 
         boolean battery = isBatteryIgnored();
@@ -618,10 +664,106 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         String src = appLabel(t.packageName);
         String pos = Ui.formatMs(PlaybackState.positionMs()) + " / " + Ui.formatMs(t.durationMs);
         String lyricsSrc = PlaybackState.lyricsSource;
-        String lyrics = PlaybackState.lines != null && !PlaybackState.lines.isEmpty()
+        boolean hasLines = PlaybackState.lines != null && !PlaybackState.lines.isEmpty();
+        String lyrics = hasLines
                 ? (lyricsSrc == null || lyricsSrc.isEmpty() ? "" : " · lyrics: " + lyricsSrc)
-                : " · finding lyrics…";
+                : ("not found".equals(lyricsSrc) ? " · no lyrics found — try “Pick another match”"
+                        : " · finding lyrics…");
         nowStatus.setText(state + " · " + src + " · " + pos + lyrics);
+    }
+
+    // ---------------- wrong-song picker + tap sync ----------------
+
+    private void openCandidatePicker() {
+        final Track t = PlaybackState.track;
+        if (t == null || t.title == null || t.title.isEmpty()) {
+            toast("Play a song first, then pick its lyrics");
+            return;
+        }
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("Finding matches…")
+                .setMessage("Searching LRCLIB for “" + t.title + "”")
+                .setCancelable(true)
+                .create();
+        progress.show();
+        new Thread(() -> {
+            final java.util.List<LyricsRepository.Candidate> cands;
+            try {
+                cands = new LyricsRepository(this).fetchCandidates(t);
+            } catch (Throwable e) {
+                handler.post(() -> {
+                    progress.dismiss();
+                    toast("Couldn’t reach the lyrics database");
+                });
+                return;
+            }
+            handler.post(() -> {
+                progress.dismiss();
+                if (cands.isEmpty()) {
+                    toast("No other matches found for this song");
+                    return;
+                }
+                String[] labels = new String[cands.size()];
+                for (int i = 0; i < cands.size(); i++) {
+                    LyricsRepository.Candidate c = cands.get(i);
+                    labels[i] = c.title + " — " + c.artist
+                            + "  ·  " + (c.durationSec > 0 ? Ui.formatMs(c.durationSec * 1000) : "?")
+                            + (c.synced ? "  ·  synced" : "  ·  plain")
+                            + "  ·  " + Math.round(c.score) + "% match";
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Pick the right lyrics")
+                        .setItems(labels, (dialog, which) -> applyPickedCandidate(t, cands.get(which)))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+        }).start();
+    }
+
+    private void applyPickedCandidate(final Track t, final LyricsRepository.Candidate c) {
+        toast("Using: " + c.title + " — " + c.artist);
+        new Thread(() -> {
+            final java.util.List<com.glowlyrics.app.model.LyricLine> parsed =
+                    new LyricsRepository(this).applyCandidate(t, c);
+            handler.post(() -> {
+                if (PlaybackState.track != null && PlaybackState.track.sameSong(t)) {
+                    PlaybackState.setLyrics(t.key(), parsed, "picked by you");
+                    refreshNowStatus();
+                }
+            });
+        }).start();
+    }
+
+    private void onTapSyncTap() {
+        if (tapSyncBtn == null) return;
+        if (!tapSyncActive) {
+            if (!PlaybackState.hasTrack() || PlaybackState.lines == null || PlaybackState.lines.isEmpty()) {
+                toast("Play a song with lyrics first");
+                return;
+            }
+            tapSyncActive = true;
+            tapErrors.clear();
+            tapSyncBtn.setText("Tap exactly on the beat… 0/4");
+            return;
+        }
+        long raw = PlaybackState.positionMsRaw();
+        int idx = PlaybackState.currentLineIndex(raw);
+        com.glowlyrics.app.model.LyricLine cur = PlaybackState.lineAt(idx);
+        if (cur != null) {
+            tapErrors.add(raw - cur.startMs);
+        }
+        if (tapErrors.size() >= 4) {
+            long sum = 0;
+            for (long e : tapErrors) sum += e;
+            long avg = Math.round(sum / (double) tapErrors.size());
+            int next = Math.max(-5000, Math.min(5000, Settings.syncOffsetMs() - (int) avg));
+            Settings.setSyncOffsetMs(next);
+            tapSyncActive = false;
+            tapSyncBtn.setText("Fine-tune sync by tapping the beat");
+            toast("Sync adjusted — offset now " + (next >= 0 ? "+" : "") + next + " ms");
+        } else {
+            tapSyncBtn.setText("Tap exactly on the beat… " + tapErrors.size() + "/4");
+        }
     }
 
     private String appLabel(String pkg) {

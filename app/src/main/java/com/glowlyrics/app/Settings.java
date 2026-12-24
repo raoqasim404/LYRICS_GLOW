@@ -70,7 +70,7 @@ public final class Settings {
             {"Caveat", "cursive", "1", "Caveat"},
     };
 
-    public static final String[] WORD_EFFECTS = {"Bounce", "Wipe", "Wave", "Pulse", "Glow", "Colour Fade", "Basic"};
+    public static final String[] WORD_EFFECTS = {"Bounce", "Sweep", "Wave", "Pulse", "Glow", "Colour Fade", "Basic"};
     public static final String[] LINE_EFFECTS = {"Fade rise", "Slide up", "Pop in", "Smooth scroll", "None"};
     public static final String[] VISUALIZERS = {"None", "Bars", "Mirror", "Wave", "Dots", "Radial", "Spectrum"};
     public static final String[] BG_MODES = {"Blurred artwork", "Gradient", "Pure black"};
@@ -106,7 +106,7 @@ public final class Settings {
     public static void setFontIndex(int v) { putInt("font", v); }
     public static float textScale() { return f("textScale", 1.0f); }
     public static void setTextScale(float v) { putFloat("textScale", v); }
-    public static int wordEffect() { return i("wordEffect", 0); }
+    public static int wordEffect() { return i("wordEffect", 1); }
     public static void setWordEffect(int v) { putInt("wordEffect", v); }
     public static int lineEffect() { return i("lineEffect", 0); }
     public static void setLineEffect(int v) { putInt("lineEffect", v); }
@@ -136,6 +136,12 @@ public final class Settings {
     public static void setBatterySaver(boolean v) { putBool("batterySaver", v); }
     public static boolean controlsVisible() { return b("controlsVisible", true); }
     public static void setControlsVisible(boolean v) { putBool("controlsVisible", v); }
+
+    // translation (current line shown under the lyrics, translated on-device via a free API)
+    public static boolean translateEnabled() { return b("translateEnabled", false); }
+    public static void setTranslateEnabled(boolean v) { putBool("translateEnabled", v); }
+    public static String translateLang() { return s("translateLang", "ur"); }
+    public static void setTranslateLang(String v) { putStr("translateLang", v); }
 
     // surfaces
     public static boolean aodEnabled() { return b("aodEnabled", true); }

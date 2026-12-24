@@ -207,6 +207,15 @@ public class LayoutActivity extends Activity {
                 idx -> { Settings.setLyricAlign(idx); if (lyricView != null) lyricView.invalidate(); });
         alignScroll.addView(alignChips.asView());
         positionCard.addView(alignScroll);
+        LinearLayout.LayoutParams sizeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sizeLp.topMargin = Ui.dp(this, 14);
+        LinearLayout sizeRow = Ui.seekRow(this, "Lyrics text size", 80, 140,
+                Math.round(Settings.textScale() * 100f),
+                v -> v + "%",
+                v -> { Settings.setTextScale(v / 100f); if (lyricView != null) lyricView.invalidate(); });
+        sizeRow.setLayoutParams(sizeLp);
+        positionCard.addView(sizeRow);
         controls.addView(positionCard);
 
         TextView reset = Ui.ghostButton(this, "Reset layout to defaults", v -> {
