@@ -19,8 +19,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.glowlyrics.app.Settings;
+import com.glowlyrics.app.util.FontDownloader;
 
 /**
  * Theme engine: gradients (14 presets + custom RGB + album-art colors), fonts,
@@ -197,6 +199,17 @@ public class ThemingActivity extends Activity {
         animCard.addView(chipSection("Font", fontNames(), Settings.fontIndex(), idx -> {
             Settings.setFontIndex(idx);
             previewLyric.invalidate();
+            if (Settings.isGoogleFont(idx)) {
+                java.io.File f = Settings.googleFontFile(idx);
+                if (f != null && !f.exists()) {
+                    Toast.makeText(this, "Downloading " + Settings.FONTS[idx][0] + "…", Toast.LENGTH_SHORT).show();
+                    FontDownloader.download(this, Settings.googleFamily(idx), f, ok -> {
+                        previewLyric.invalidate();
+                        Toast.makeText(this, ok ? ("Font ready: " + Settings.FONTS[idx][0])
+                                : "Font download failed - check internet", Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }
         }));
         int sizePct = Math.round(Settings.textScale() * 100);
         animCard.addView(Ui.seekRow(this, "Text size", 70, 160, sizePct,
@@ -235,6 +248,13 @@ public class ThemingActivity extends Activity {
         aodCard.addView(Ui.seekRow(this, "Lyrics vertical position", -100, 100, Settings.lyricYOffset(),
                 v -> v == 0 ? "Middle" : v < 0 ? "Higher " + (-v) + "%" : "Lower " + v + "%",
                 v -> { Settings.setLyricYOffset(v); previewLyric.invalidate(); }));
+        Switch autoBright = new Switch(this);
+        autoBright.setChecked(Settings.brightnessAuto());
+        tintSwitch(autoBright);
+        autoBright.setOnCheckedChangeListener((b, on) -> Settings.setBrightnessAuto(on));
+        aodCard.addView(Ui.divider(this));
+        aodCard.addView(toggleHead("Auto-match brightness",
+                "Follow system brightness instead of the slider below", autoBright));
         int brightPct = Math.round(Settings.brightness() * 100);
         aodCard.addView(Ui.seekRow(this, "AOD brightness", 5, 100, brightPct,
                 v -> v + "%", v -> Settings.setBrightness(v / 100f)));

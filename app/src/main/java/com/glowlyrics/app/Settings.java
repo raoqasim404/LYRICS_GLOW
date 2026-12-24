@@ -15,8 +15,10 @@ import java.util.Set;
 /** Central SharedPreferences wrapper. Every "premium" idea from the genre is just a setting here - all free. */
 public final class Settings {
     private static SharedPreferences p;
+    private static Context appCtx;
 
     public static synchronized void init(Context c) {
+        appCtx = c.getApplicationContext();
         if (p == null) p = c.getApplicationContext().getSharedPreferences("lyrics_glow", Context.MODE_PRIVATE);
     }
     public static SharedPreferences get() { return p; }
@@ -54,10 +56,22 @@ public final class Settings {
             {"Serif italic", "serif", "2"},
             {"Mono", "monospace", "1"},
             {"Script", "cursive", "1"},
+            {"Poppins", "sans-serif", "1", "Poppins"},
+            {"Montserrat", "sans-serif", "1", "Montserrat"},
+            {"Oswald", "sans-serif-condensed", "1", "Oswald"},
+            {"Bebas Neue", "sans-serif-condensed", "1", "Bebas Neue"},
+            {"Anton", "sans-serif-condensed", "1", "Anton"},
+            {"Playfair Display", "serif", "1", "Playfair Display"},
+            {"Lato", "sans-serif", "0", "Lato"},
+            {"Raleway", "sans-serif", "0", "Raleway"},
+            {"Nunito", "sans-serif", "1", "Nunito"},
+            {"Dancing Script", "cursive", "1", "Dancing Script"},
+            {"Pacifico", "cursive", "1", "Pacifico"},
+            {"Caveat", "cursive", "1", "Caveat"},
     };
 
-    public static final String[] WORD_EFFECTS = {"Bounce", "Karaoke sweep", "Wave", "Pulse", "Glow", "Fade", "Basic"};
-    public static final String[] LINE_EFFECTS = {"Fade rise", "Slide up", "Pop in", "None"};
+    public static final String[] WORD_EFFECTS = {"Bounce", "Wipe", "Wave", "Pulse", "Glow", "Colour Fade", "Basic"};
+    public static final String[] LINE_EFFECTS = {"Fade rise", "Slide up", "Pop in", "Smooth scroll", "None"};
     public static final String[] VISUALIZERS = {"None", "Bars", "Mirror", "Wave", "Dots", "Radial", "Spectrum"};
     public static final String[] BG_MODES = {"Blurred artwork", "Gradient", "Pure black"};
 
@@ -113,6 +127,15 @@ public final class Settings {
     public static void setLyricAlign(int v) { putInt("lyricAlign", v); }
     public static int lyricYOffset() { int v = i("lyricYOffset", 0); return Math.max(-100, Math.min(100, v)); }
     public static void setLyricYOffset(int v) { putInt("lyricYOffset", v); }
+
+    public static int scriptPref() { return i("scriptPref", 0); }
+    public static void setScriptPref(int v) { putInt("scriptPref", v); }
+    public static boolean brightnessAuto() { return b("brightnessAuto", false); }
+    public static void setBrightnessAuto(boolean v) { putBool("brightnessAuto", v); }
+    public static boolean batterySaver() { return b("batterySaver", false); }
+    public static void setBatterySaver(boolean v) { putBool("batterySaver", v); }
+    public static boolean controlsVisible() { return b("controlsVisible", true); }
+    public static void setControlsVisible(boolean v) { putBool("controlsVisible", v); }
 
     // surfaces
     public static boolean aodEnabled() { return b("aodEnabled", true); }
@@ -181,6 +204,13 @@ public final class Settings {
         int idx = fontIndex();
         if (idx < 0 || idx >= FONTS.length) idx = 0;
         try {
+            if (isGoogleFont(idx)) {
+                java.io.File f = googleFontFile(idx);
+                if (f != null && f.exists()) {
+                    Typeface tf = Typeface.createFromFile(f);
+                    if (tf != null) return tf;
+                }
+            }
             int style = Typeface.BOLD;
             if (FONTS[idx].length > 2) {
                 try { style = Integer.parseInt(FONTS[idx][2]); } catch (Throwable ignored) {}
@@ -189,6 +219,21 @@ public final class Settings {
             if (t != null) return t;
         } catch (Throwable ignored) {}
         return Typeface.create("sans-serif", Typeface.BOLD);
+    }
+
+    public static boolean isGoogleFont(int idx) {
+        return idx >= 0 && idx < FONTS.length && FONTS[idx].length > 3
+                && FONTS[idx][3] != null && !FONTS[idx][3].isEmpty();
+    }
+
+    public static String googleFamily(int idx) {
+        return isGoogleFont(idx) ? FONTS[idx][3] : "";
+    }
+
+    public static java.io.File googleFontFile(int idx) {
+        if (appCtx == null || idx < 0 || idx >= FONTS.length) return null;
+        String slug = FONTS[idx][0].toLowerCase(java.util.Locale.US).replaceAll("[^a-z0-9]+", "-");
+        return new java.io.File(new java.io.File(appCtx.getFilesDir(), "fonts"), slug + ".ttf");
     }
 
     /** Effective 3-color gradient: album colors > custom > preset. */

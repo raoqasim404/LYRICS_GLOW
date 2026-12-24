@@ -62,6 +62,9 @@ public class LyricsWidgetProvider extends AppWidgetProvider {
             cur = Settings.lastLine();
             next = Settings.lastNextLine();
         }
+        if ((cur == null || cur.isEmpty()) && (title == null || title.isEmpty())) {
+            cur = idleQuote();
+        }
         if (title == null || title.isEmpty()) title = "LyricsGlow";
         if (artist == null) artist = "";
         if (cur == null) cur = "";
@@ -107,6 +110,18 @@ public class LyricsWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.widgetRoot, pi);
             try { mgr.updateAppWidget(id, views); } catch (Throwable ignored) {}
         }
+    }
+
+    private static String idleQuote() {
+        String[] quotes = {
+                "\u266A Press play and watch me glow",
+                "\u266A Your lyrics will appear here",
+                "\u266A Music starts, words follow",
+                "\u266A Queue a song and sing along",
+                "\u266A Waiting for the first line\u2026",
+        };
+        int day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
+        return quotes[Math.abs(day) % quotes.length];
     }
 
     private static Bitmap gradientBitmap(int[] cols) {

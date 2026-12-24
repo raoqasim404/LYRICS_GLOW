@@ -63,6 +63,8 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
     private SeekBar seekBar;
     private ImageButton playButton;
     private LyricView lyricView;
+    private View seekBlock;
+    private View controlsBlock;
     private ImageView albumThumb;
     private FrameLayout albumWrap;
     private AnalogClockView analogView;
@@ -96,7 +98,11 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                     | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
         }
         WindowManager.LayoutParams lp = win.getAttributes();
-        lp.screenBrightness = Math.max(0.03f, Math.min(1f, Settings.brightness()));
+        float bright = Settings.brightness();
+        if (Settings.batterySaver()) bright = Math.min(bright, 0.35f);
+        lp.screenBrightness = Settings.brightnessAuto()
+                ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                : Math.max(0.03f, Math.min(1f, bright));
         win.setAttributes(lp);
 
         buildUi();
@@ -243,6 +249,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         TextView durView = Ui.text(this, "", 11, 0xFF9A9AB0);
         durView.setTag("dur");
         seekRow.addView(durView);
+        seekBlock = seekRow;
         content.addView(seekRow, srLp);
         this.durViewRef = durView;
 
@@ -263,6 +270,7 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ctrlLp.topMargin = Ui.dp(this, 4);
         controls.setLayoutParams(ctrlLp);
+        controlsBlock = controls;
         content.addView(controls);
 
         root.addView(content);
@@ -490,6 +498,9 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         handler.post(this::tickUi);
         if (!lyricView.isDemo()) onTrackChanged(PlaybackState.track);
         clockColVisibility();
+        int cvis = Settings.controlsVisible() ? View.VISIBLE : View.GONE;
+        if (seekBlock != null) seekBlock.setVisibility(cvis);
+        if (controlsBlock != null) controlsBlock.setVisibility(cvis);
     }
 
     @Override protected void onPause() {

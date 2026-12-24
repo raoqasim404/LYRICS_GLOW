@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -215,11 +216,41 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         syncLp.topMargin = Ui.dp(this, 14);
-        LinearLayout syncRow = Ui.seekRow(this, "Sync offset", -3000, 3000, Settings.syncOffsetMs(),
+        LinearLayout syncRow = Ui.seekRow(this, "Sync offset", -5000, 5000, Settings.syncOffsetMs(),
                 v -> (v >= 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1fs", v / 1000f),
                 v -> Settings.setSyncOffsetMs(v));
         syncRow.setLayoutParams(syncLp);
         themeCard.addView(syncRow);
+        themeCard.addView(Ui.divider(this));
+        TextView scriptLabel = Ui.text(this, "Lyrics script", 14, Ui.TEXT, true);
+        LinearLayout.LayoutParams scriptLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scriptLp.topMargin = Ui.dp(this, 6);
+        scriptLp.bottomMargin = Ui.dp(this, 8);
+        scriptLabel.setLayoutParams(scriptLp);
+        themeCard.addView(scriptLabel);
+        HorizontalScrollView scriptScroll = new HorizontalScrollView(this);
+        scriptScroll.setHorizontalScrollBarEnabled(false);
+        Ui.ChipGroup scriptChips = new Ui.ChipGroup(this,
+                new String[]{"Auto", "Romanised", "Hindi", "Japanese", "Korean", "Chinese", "Russian", "Arabic"},
+                Settings.scriptPref(), idx -> Settings.setScriptPref(idx));
+        scriptScroll.addView(scriptChips.asView());
+        themeCard.addView(scriptScroll);
+        TextView scriptNote = Ui.text(this,
+                "Steers online matching toward that script's lyrics when available (your choice stays on your phone).",
+                11, Ui.TEXT_FAINT);
+        LinearLayout.LayoutParams snLp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        snLp2.topMargin = Ui.dp(this, 8);
+        scriptNote.setLayoutParams(snLp2);
+        themeCard.addView(scriptNote, snLp2);
+        TextView layoutBtn = Ui.ghostButton(this, "Edit lock-screen layout", v ->
+                startActivity(new Intent(this, LayoutActivity.class)));
+        LinearLayout.LayoutParams layoutBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        layoutBtnLp.topMargin = Ui.dp(this, 12);
+        layoutBtn.setLayoutParams(layoutBtnLp);
+        themeCard.addView(layoutBtn);
         root.addView(themeCard);
 
         // lock-screen extras
@@ -385,6 +416,8 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
                 "Show an analog clock next to the digital one", Settings.analogClock(), Settings::setAnalogClock));
         extrasBox.addView(Ui.toggleRow(this, "Album art card",
                 "Show the artwork card above the song title on the lock screen", Settings.albumCard(), Settings::setAlbumCard));
+        extrasBox.addView(Ui.toggleRow(this, "Battery saver",
+                "Caps lock-screen brightness and pauses the visualizer to save power", Settings.batterySaver(), Settings::setBatterySaver));
         extrasBox.addView(Ui.toggleRow(this, "OLED pixel shift",
                 "Gently drifts the lock-screen view to protect your panel",
                 Settings.pixelShift(), Settings::setPixelShift));

@@ -202,7 +202,7 @@ public class LyricsService extends Service {
                     VisualizerEngine.get().start(this);
                     engineStarted = true;
                 }
-                VisualizerEngine.get().tickFake(pos, playing);
+                if (!com.glowlyrics.app.Settings.batterySaver()) VisualizerEngine.get().tickFake(pos, playing);
             }
 
             String trackKey = track == null ? "" : track.key();
@@ -376,7 +376,8 @@ public class LyricsService extends Service {
 
     private void buildOverlayViews() {
         int screenW = getResources().getDisplayMetrics().widthPixels;
-        int cardW = Math.round(screenW * 0.88f);
+        int savedW = com.glowlyrics.app.Settings.get().getInt("overlayW", 0);
+        int cardW = savedW > 0 ? savedW : Math.round(screenW * 0.88f);
 
         overlayCard = new FrameLayout(this);
         int[] colors = com.glowlyrics.app.Settings.resolveColors(
@@ -427,10 +428,23 @@ public class LyricsService extends Service {
         lyricLp.topMargin = Math.round(dp(2));
         col.addView(overlayLyric, lyricLp);
         overlayCard.addView(col);
+        TextView grip = new TextView(this);
+        grip.setText("⤢");
+        grip.setTextColor(Color.argb(170, 255, 255, 255));
+        grip.setTextSize(13);
+        grip.setGravity(Gravity.CENTER);
+        grip.setPadding(Math.round(dp(6)), Math.round(dp(4)), Math.round(dp(6)), Math.round(dp(4)));
+        FrameLayout.LayoutParams gripLp = new FrameLayout.LayoutParams(
+                Math.round(dp(30)), Math.round(dp(30)));
+        gripLp.gravity = Gravity.BOTTOM | Gravity.END;
+        gripLp.setMargins(0, 0, Math.round(dp(2)), Math.round(dp(2)));
+        grip.setOnTouchListener(new ResizeTouch(overlayCard, cardParams));
+        overlayCard.addView(grip, gripLp);
 
         int x = com.glowlyrics.app.Settings.get().getInt("overlayX", Math.round(dp(18)));
         int y = com.glowlyrics.app.Settings.get().getInt("overlayY", Math.round(dp(150)));
-        cardParams = baseParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int savedH = com.glowlyrics.app.Settings.get().getInt("overlayH", 0);
+        cardParams = baseParams(cardW, savedH > 0 ? savedH : ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.x = x;
         cardParams.y = y;
         overlayCard.setOnTouchListener(new DragTouch(overlayCard, cardParams, true));
@@ -497,6 +511,54 @@ public class LyricsService extends Service {
             android.service.quicksettings.TileService.requestListeningState(
                     this, new ComponentName(this, BubbleTile.class));
         } catch (Throwable ignored) {}
+    }
+
+    private class ResizeTouch implements View.OnTouchListener {
+        private final View view;
+        private final WindowManager.LayoutParams lp;
+        private float downX, downY;
+        private int startW, startH;
+
+        ResizeTouch(View view, WindowManager.LayoutParams lp) {
+            this.view = view;
+            this.lp = lp;
+        }
+
+        @Override public boolean onTouch(View v, MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    startW = lp.width;
+                    startH = lp.height;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    int screenW = getResources().getDisplayMetrics().widthPixels;
+                    int sw = startW == ViewGroup.LayoutParams.WRAP_CONTENT
+                            ? Math.round(screenW * 0.88f) : startW;
+                    int sh = startH == ViewGroup.LayoutParams.WRAP_CONTENT
+                            ? Math.round(dp(190)) : startH;
+                    int nw = Math.max(Math.round(dp(230)),
+                            Math.min(Math.round(screenW * 0.98f), sw + Math.round(e.getRawX() - downX)));
+                    int nh = Math.max(Math.round(dp(130)),
+                            Math.min(Math.round(dp(360)), sh + Math.round(e.getRawY() - downY)));
+                    if (nw != lp.width || nh != lp.height) {
+                        lp.width = nw;
+                        lp.height = nh;
+                        try { wm.updateViewLayout(view, lp); } catch (Throwable ignored) {}
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    com.glowlyrics.app.Settings.get().edit()
+                            .putInt("overlayW", lp.width).putInt("overlayH", lp.height)
+                            .putInt("overlayX", lp.x).putInt("overlayY", lp.y).apply();
+                    return true;
+                default:
+                    return true;
+            }
+        }
     }
 
     private class DragTouch implements View.OnTouchListener {

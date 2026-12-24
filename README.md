@@ -96,7 +96,21 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
-## License
+## What's new in 1.2
+
+- **±5 second sync nudge**
+- **Lyrics script preference** — Auto, Romanised, Hindi, Japanese, Korean,
+  Chinese, Russian or Arabic; online candidates are scored toward your script
+- **Google Fonts** — 12 downloadable fonts (Poppins, Montserrat, Bebas Neue, ...)
+  joining the 10 built-in families (22 total)
+- **Smooth scroll** line animation; Wipe / Colour Fade word effects renamed to match
+- **Resizable floating overlay** via its corner grip (size remembered)
+- **Auto-match brightness** and a battery-saver mode for the lock screen
+- **Layout editor** — drag lyrics in a live preview, toggle clock / weather /
+  photo / album card / media controls / visualizer for the lock screen
+- **Home widget idle quotes** when nothing is playing
+
+
 
 Personal-use project. Lyrics sources belong to their respective owners; LRCLIB is a
 free community database. Not affiliated with Spotify, YouTube Music or any player.

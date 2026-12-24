@@ -62,6 +62,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.LayoutActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".widget.WidgetConfigActivity"
             android:exported="true">
             <intent-filter>

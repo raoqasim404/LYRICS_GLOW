@@ -391,6 +391,12 @@ public class LyricsRepository {
             else if (diffSec <= 10) score += 4;
             else score -= Math.min(40, diffSec);
         }
+        int want = Settings.scriptPref();
+        if (want > 0) {
+            int pref = scriptOfCandidate(o);
+            if (pref == want) score += 18;
+            else if (pref != 0) score -= 10;
+        }
         return score;
     }
 
@@ -408,6 +414,37 @@ public class LyricsRepository {
         java.util.Set<String> out = new java.util.HashSet<>();
         if (s != null) for (String tok : s.split("\\s+")) if (!tok.isEmpty()) out.add(tok);
         return out;
+    }
+
+    private int scriptOfCandidate(JSONObject o) {
+        String s = optString(o, "syncedLyrics");
+        if (s == null || s.trim().isEmpty()) s = optString(o, "plainLyrics");
+        return detectScript(s);
+    }
+
+    /** 0 unknown, 1 romanised/Latin, 2 Hindi, 3 Japanese, 4 Korean, 5 Chinese, 6 Russian, 7 Arabic. */
+    private static int detectScript(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        int latin = 0, deva = 0, kana = 0, hangul = 0, han = 0, cyrl = 0, arab = 0;
+        int limit = Math.min(text.length(), 4000);
+        for (int i = 0; i < limit; i++) {
+            char ch = text.charAt(i);
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) latin++;
+            else if (ch >= 0x0900 && ch <= 0x097F) deva++;
+            else if (ch >= 0x3040 && ch <= 0x30FF) kana++;
+            else if (ch >= 0xAC00 && ch <= 0xD7AF) hangul++;
+            else if (ch >= 0x4E00 && ch <= 0x9FFF) han++;
+            else if (ch >= 0x0400 && ch <= 0x04FF) cyrl++;
+            else if (ch >= 0x0600 && ch <= 0x06FF) arab++;
+        }
+        int best = 1, bestN = latin;
+        if (deva > bestN) { best = 2; bestN = deva; }
+        if (kana > bestN) { best = 3; bestN = kana; }
+        if (hangul > bestN) { best = 4; bestN = hangul; }
+        if (han > bestN) { best = 5; bestN = han; }
+        if (cyrl > bestN) { best = 6; bestN = cyrl; }
+        if (arab > bestN) { best = 7; bestN = arab; }
+        return bestN == 0 ? 0 : best;
     }
 
     private static String optString(JSONObject o, String k) {

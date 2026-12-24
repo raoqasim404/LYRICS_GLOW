@@ -302,7 +302,8 @@ public class LyricView extends View {
             lastIndex = idx;
             animStartMs = now;
         }
-        float animT = Math.min(1f, (now - animStartMs) / 380f);
+        float animDur = lineEffect == 3 ? 480f : 380f;
+        float animT = Math.min(1f, (now - animStartMs) / animDur);
         float ease = 1f - (1f - animT) * (1f - animT) * (1f - animT);
 
         float padX = dp(compact ? 16 : 24);
@@ -352,7 +353,7 @@ public class LyricView extends View {
         if (hasPrev) {
             LyricLine prev = ls.get(idx - 1);
             float yTop = curTop - (compact ? dp(2) : lineGap) - prevH;
-            float yOff = compact ? 0 : -ease * dp(8);
+            float yOff = lineEffect == 3 ? -ease * dp(24) : (compact ? 0 : -ease * dp(8));
             drawDimLine(canvas, prev, w, yTop + prevSize, prevSize, maxTextW,
                     compact ? 0.28f : 0.36f * (1f - ease * 0.25f), yOff);
             tapBands.add(new float[]{yTop, yTop + prevH, idx - 1, prev.startMs});
@@ -365,6 +366,7 @@ public class LyricView extends View {
         if (lineEffect == 0) { curAlpha = 0.35f + 0.65f * ease; curYOff = (1 - ease) * dp(22); }
         else if (lineEffect == 1) { curAlpha = 0.45f + 0.55f * ease; curYOff = (1 - ease) * dp(54); }
         else if (lineEffect == 2) { curAlpha = ease; curScaleT = 0.92f + 0.08f * ease; }
+        else if (lineEffect == 3) { curAlpha = 0.55f + 0.45f * ease; curYOff = (1 - ease) * dp(72); }
 
         canvas.save();
         if (curScaleT != 1f) {
