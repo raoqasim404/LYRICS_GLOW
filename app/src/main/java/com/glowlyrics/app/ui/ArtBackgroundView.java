@@ -46,8 +46,18 @@ public class ArtBackgroundView extends View {
     private boolean blending;
 
     private final HashMap<Integer, Bitmap> spriteCache = new HashMap<>();
+    private boolean frozen;
+    private long driftAccumMs;
+    private long lastDrawMs;
 
     public ArtBackgroundView(Context ctx) { super(ctx); setBackgroundColor(Color.BLACK); }
+
+    /** Pause the drift (music paused) while keeping the frame loop cheap. */
+    public void setFrozen(boolean f) {
+        if (f == frozen) return;
+        frozen = f;
+        lastDrawMs = SystemClock.elapsedRealtime();
+    }
 
     /** New artwork palette (3-4 colors). Crossfades over 800ms. */
     public void setColors(int[] cols) {
@@ -127,6 +137,11 @@ public class ArtBackgroundView extends View {
         canvas.drawColor(Color.BLACK);
 
         long now = SystemClock.elapsedRealtime();
+        if (!frozen) {
+            long delta = now - lastDrawMs;
+            if (delta > 0 && delta < 1000) driftAccumMs += delta;
+        }
+        lastDrawMs = now;
         float blend = 1f;
         if (blending) {
             blend = Math.min(1f, (now - blendStartMs) / 800f);
@@ -134,8 +149,8 @@ public class ArtBackgroundView extends View {
             blend = e;
             if (blend >= 1f) blending = false;
         }
-        if (blend < 1f) drawSet(canvas, fromColors, 1f - blend, w, h, now);
-        drawSet(canvas, toColors, blending ? blend : 1f, w, h, now);
+        if (blend < 1f) drawSet(canvas, fromColors, 1f - blend, w, h, driftAccumMs);
+        drawSet(canvas, toColors, blending ? blend : 1f, w, h, driftAccumMs);
     }
 
     private void drawSet(Canvas canvas, int[] cols, float alpha, int w, int h, long now) {

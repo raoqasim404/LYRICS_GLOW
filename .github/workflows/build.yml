@@ -48,7 +48,7 @@ jobs:
       - name: Build APKs
         run: |
           set +e
-          gradle --no-daemon assembleDebug assembleRelease > /tmp/build.log 2>&1
+          gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease > /tmp/build.log 2>&1
           code=$?
           echo "gradle exit code: $code"
           {

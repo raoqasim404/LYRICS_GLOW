@@ -13,8 +13,8 @@ android {
         applicationId 'com.glowlyrics.app'
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName '1.4.0'
+        versionCode 6
+        versionName '1.5.0'
     }
 
     // Fixed release key (signing/lyricsglow.p12) so every update installs
@@ -46,8 +46,16 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false
     }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
 }

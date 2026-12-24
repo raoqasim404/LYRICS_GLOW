@@ -96,6 +96,17 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
+## What's new in 1.5 — Production hardening
+
+- **Browsing**: drag scrolls the whole song with momentum, continues where the last drag ended, and glides home after 3 seconds. A long-press now only shares — it can never seek or close the screen.
+- **Background freezes** while music is paused (colours flow again on play). Depth blur reworked to a downscale pass that shows on every device.
+- **`[offset:]` tag fixed**: a positive offset now correctly shows lyrics earlier (both line and word tags).
+- **Automatic lyrics**: scans your music library and downloads missing lyrics one song at a time (local files → saved → LRCLIB), with an optional Wi-Fi-only mode, live progress, cancel, a persistent **"Needs your pick"** list with later retries, and **export/import** of saved lyrics + chosen matches + sync offsets.
+- **Loophole closures**: wrong-version (remix/live) matches are penalised by runtime; plain (unsynced) lyrics scroll steadily without fake word highlighting; no-internet is detected and retried automatically when the connection returns; fast skips can never show the previous song's lyrics; ads/jingles/podcasts are never searched; sync offset can be remembered **per Bluetooth device**; if your phone kills the background service, the app says so and deep-links the battery setting.
+- **Opening/finale**: the album cover glides into the corner as the first line rises; the last line fades as colours flow into the next song.
+- **Automated tests** for lyric-file reading (offset, word timing, SRT, plain) and song matching (Unicode titles) run in CI on every build.
+- Fresh signing key rotated again (1.5 needs one clean install; updates install over forever after).
+
 ## What's new in 1.4 — Calm
 
 A full redesign around one idea: the words are the star.

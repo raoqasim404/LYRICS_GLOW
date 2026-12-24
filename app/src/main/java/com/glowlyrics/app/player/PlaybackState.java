@@ -32,6 +32,8 @@ public final class PlaybackState {
     public static volatile List<LyricLine> lines = new ArrayList<>();
     public static volatile String lyricsKey = "";
     public static volatile String lyricsSource = "";
+    public static volatile boolean plainLyrics;
+    public static volatile String deviceName = "";
 
     private static volatile long basePosMs;
     private static volatile long baseTimeMs;
@@ -69,6 +71,7 @@ public final class PlaybackState {
         lines = new ArrayList<>();
         lyricsKey = "";
         lyricsSource = "";
+        plainLyrics = false;
         hasRealTiming = false;
         notifyTrack(null);
         notifyPlayback();
@@ -86,12 +89,24 @@ public final class PlaybackState {
     }
 
     public static void setLyrics(String key, List<LyricLine> newLines) {
-        setLyrics(key, newLines, "");
+        setLyrics(key, newLines, "", false);
     }
 
     public static void setLyrics(String key, List<LyricLine> newLines, String source) {
+        setLyrics(key, newLines, source, false);
+    }
+
+    public static void setLyrics(String key, List<LyricLine> newLines, String source, boolean plain) {
+        // Fast skips: lyrics belonging to a previous song must never land.
+        Track cur = track;
+        if (cur != null && key != null && !key.isEmpty()
+                && cur.key() != null && !cur.key().isEmpty()
+                && !key.equals(cur.key())) {
+            return;
+        }
         lyricsKey = key == null ? "" : key;
         lyricsSource = source == null ? "" : source;
+        plainLyrics = plain;
         lines = newLines == null ? new ArrayList<LyricLine>() : newLines;
         final List<LyricLine> snapshot = lines;
         MAIN.post(() -> {
@@ -115,10 +130,26 @@ public final class PlaybackState {
         return Math.max(0, p);
     }
 
+    /** Layered offset: Bluetooth device remembered offset wins, then per-song, then global. */
+    public static int effectiveOffsetMs() {
+        try {
+            Integer dev = Settings.deviceOffset(deviceName);
+            if (dev != null) return dev;
+        } catch (Throwable ignored) {}
+        Track t = track;
+        if (t != null) {
+            try {
+                Integer song = Settings.songOffset(t.title, t.artist);
+                if (song != null) return song;
+            } catch (Throwable ignored) {}
+        }
+        return Settings.syncOffsetMs();
+    }
+
     /** Interpolated playback position including user sync offset. */
     public static long positionMs() {
         if (track == null || !hasRealTiming) return 0;
-        long p = positionMsRaw() + Settings.syncOffsetMs();
+        long p = positionMsRaw() + effectiveOffsetMs();
         return p < 0 ? 0 : p;
     }
 
@@ -145,10 +176,12 @@ public final class PlaybackState {
         return ls.get(i);
     }
 
-    /** Persist the current global offset against the current song. */
+    /** Persist the current global offset against the current song + output device. */
     public static void rememberOffset() {
         try {
-            if (track != null) Settings.rememberSongOffset(track.title, track.artist, Settings.syncOffsetMs());
+            int v = Settings.syncOffsetMs();
+            if (track != null) Settings.rememberSongOffset(track.title, track.artist, v);
+            Settings.rememberDeviceOffset(deviceName, v);
         } catch (Throwable ignored) {}
     }
 

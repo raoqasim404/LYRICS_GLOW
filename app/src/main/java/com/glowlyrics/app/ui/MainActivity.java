@@ -59,6 +59,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
     private FrameLayout previewFrame;
     private TextView nowTitle, nowArtist, nowStatus;
     private TextView tapSyncBtn;
+    private long lastKillDialogAt;
     private boolean tapSyncActive;
     private final java.util.List<Long> tapErrors = new ArrayList<>();
     private ImageView nowArt;
@@ -310,6 +311,18 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         clearBtn.setLayoutParams(cbLp);
         fileButtons.addView(clearBtn);
         filesCard.addView(fileButtons);
+        TextView autoBtn = Ui.ghostButton(this, "Download lyrics for all your songs", v -> {
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.READ_MEDIA_AUDIO}, REQ_PERM_LOC);
+                }
+                startActivity(new Intent(this, AutoLyricsActivity.class));
+            });
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        autoLp.topMargin = Ui.dp(this, 10);
+        autoBtn.setLayoutParams(autoLp);
+        filesCard.addView(autoBtn);
         TextView filesNote = Ui.text(this,
                 "Optional folder of .lrc / .elrc / .srt / .txt files (named like the song). Your files always win over online lyrics.",
                 11, Ui.TEXT_FAINT);
@@ -608,6 +621,34 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
 
     @Override public void onPlaybackChanged() {
         handler.post(this::refreshNowStatus);
+    }
+
+    /** If the background service died (phone battery rules), say so plainly and deep-link the fix. */
+    private void checkServiceAlive() {
+        try {
+            if (!Settings.onboardingDone() || !Settings.anySurface()) return;
+            if (LyricsService.instance != null) return;
+            if (!PlaybackState.hasTrack()) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastKillDialogAt < 60_000) return;
+            lastKillDialogAt = now;
+            new AlertDialog.Builder(this)
+                    .setTitle("LyricsGlow isn’t running")
+                    .setMessage("Your phone seems to have stopped LyricsGlow in the background (battery saver rules do this a lot). "
+                            + "Lyrics need the background service alive. Allow unrestricted battery use so it can stay running.")
+                    .setPositiveButton("Allow background running", (d, w) -> {
+                        try {
+                            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(i);
+                        } catch (Throwable t) {
+                            openIntent(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + getPackageName())));
+                        }
+                    })
+                    .setNegativeButton("Later", null)
+                    .show();
+        } catch (Throwable ignored) {}
     }
 
     private void refreshNowPlaying() {
@@ -944,6 +985,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         buildSetupRows();
         refreshNowPlaying();
         refreshFolderLabel();
+        checkServiceAlive();
     }
 
     @Override protected void onPause() {

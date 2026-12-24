@@ -36,8 +36,19 @@ import java.util.List;
 public class LyricsRepository {
     private final Context ctx;
     private volatile String lastSource = "";
+    private volatile boolean lastWasPlain;
 
     public String lastSource() { return lastSource; }
+    public boolean lastWasPlain() { return lastWasPlain; }
+
+    /** True when the source text carries no per-line timestamps (plain lyrics). */
+    static boolean textIsPlain(String text) {
+        if (text == null) return true;
+        if (text.contains("-->")) return false; // SRT is timed
+        return !java.util.regex.Pattern.compile("\\[\\d{1,2}:\\d{2}").matcher(text).find();
+    }
+
+    private void markPlain(String text) { lastWasPlain = textIsPlain(text); }
 
     public LyricsRepository(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -49,14 +60,14 @@ public class LyricsRepository {
             String local = findLocalText(t);
             if (local != null && !local.trim().isEmpty()) {
                 List<LyricLine> parsed = LrcParser.parse(local, t.durationMs);
-                if (!parsed.isEmpty()) { lastSource = "your files"; return parsed; }
+                if (!parsed.isEmpty()) { lastSource = "your files"; markPlain(local); return parsed; }
             }
         } catch (Throwable ignored) {}
         try {
             String cached = readCache(t);
             if (cached != null && !cached.trim().isEmpty()) {
                 List<LyricLine> parsed = LrcParser.parse(cached, t.durationMs);
-                if (!parsed.isEmpty()) { lastSource = "cache"; return parsed; }
+                if (!parsed.isEmpty()) { lastSource = "cache"; markPlain(cached); return parsed; }
             }
         } catch (Throwable ignored) {}
         try {
@@ -64,6 +75,7 @@ public class LyricsRepository {
             if (online != null && !online.trim().isEmpty()) {
                 saveCache(t, online);
                 lastSource = "LRCLIB online";
+                markPlain(online);
                 return LrcParser.parse(online, t.durationMs);
             }
         } catch (Throwable ignored) {}
@@ -238,7 +250,7 @@ public class LyricsRepository {
      * deleting everything outside a-z. Latin diacritics are folded (é -> e)
      * via NFD + dropping Latin combining marks; Indic vowel signs survive.
      */
-    private static String norm(String s) {
+    static String norm(String s) {
         if (s == null) return "";
         String nfd = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
         StringBuilder sb = new StringBuilder(nfd.length());
@@ -265,6 +277,145 @@ public class LyricsRepository {
             }
         }
         return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    // ---------- cache index (for export/import) ----------
+
+    private static final Object INDEX_LOCK = new Object();
+
+    private File indexFile() { return new File(cacheDir(), "cache_index.tsv"); }
+
+    private java.util.LinkedHashMap<String, String[]> readIndex() {
+        java.util.LinkedHashMap<String, String[]> map = new java.util.LinkedHashMap<>();
+        try {
+            File f = indexFile();
+            if (!f.exists()) return map;
+            String content = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            for (String ln : content.split("\n")) {
+                if (ln.isEmpty()) continue;
+                String[] parts = ln.split("\t", -1);
+                if (parts.length >= 4) {
+                    map.put(parts[0], new String[]{unesc(parts[1]), unesc(parts[2]), parts[3]});
+                }
+            }
+        } catch (Throwable ignored) {}
+        return map;
+    }
+
+    private void writeIndex(java.util.LinkedHashMap<String, String[]> map) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (java.util.Map.Entry<String, String[]> e : map.entrySet()) {
+                sb.append(e.getKey()).append('\t')
+                        .append(esc(e.getValue()[0])).append('\t')
+                        .append(esc(e.getValue()[1])).append('\t')
+                        .append(e.getValue()[2]).append('\n');
+            }
+            java.nio.file.Files.write(indexFile().toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {}
+    }
+
+    private static String esc(String v) {
+        if (v == null) return "";
+        return v.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D");
+    }
+
+    private static String unesc(String v) {
+        if (v == null) return "";
+        return v.replace("%0D", "\r").replace("%0A", "\n").replace("%09", "\t").replace("%25", "%");
+    }
+
+    private void indexPut(Track t) {
+        try {
+            synchronized (INDEX_LOCK) {
+                java.util.LinkedHashMap<String, String[]> map = readIndex();
+                String sha = cacheFile(t).getName().replace(".lrc", "");
+                map.put(sha, new String[]{t.title == null ? "" : t.title,
+                        t.artist == null ? "" : t.artist, String.valueOf(Math.max(0, t.durationMs / 1000))});
+                writeIndex(map);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public boolean isCached(Track t) {
+        try {
+            if (t == null) return false;
+            File f = cacheFile(t);
+            return f.exists() && f.length() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Bundle every saved lyric + remembered offsets into one JSON document. */
+    public String exportLibraryJson() throws Exception {
+        JSONObject root = new JSONObject();
+        JSONArray songs = new JSONArray();
+        synchronized (INDEX_LOCK) {
+            java.util.LinkedHashMap<String, String[]> map = readIndex();
+            File dir = cacheDir();
+            for (java.util.Map.Entry<String, String[]> e : map.entrySet()) {
+                File f = new File(dir, e.getKey() + ".lrc");
+                if (!f.exists()) continue;
+                String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                JSONObject o = new JSONObject();
+                o.put("title", e.getValue()[0]);
+                o.put("artist", e.getValue()[1]);
+                o.put("durationSec", Long.parseLong(e.getValue()[2]));
+                o.put("text", text);
+                songs.put(o);
+            }
+        }
+        root.put("app", "LyricsGlow");
+        root.put("version", 1);
+        root.put("songs", songs);
+        JSONObject offsets = new JSONObject();
+        try {
+            for (java.util.Map.Entry<String, Object> e : Settings.get().getAll().entrySet()) {
+                if ((e.getKey().startsWith("off_") || e.getKey().startsWith("dev_"))
+                        && e.getValue() instanceof Integer) {
+                    offsets.put(e.getKey(), e.getValue());
+                }
+            }
+        } catch (Throwable ignored) {}
+        root.put("offsets", offsets);
+        return root.toString();
+    }
+
+    /** Restore a bundle produced by exportLibraryJson. Returns songs imported. */
+    public int importLibraryJson(String json) throws Exception {
+        JSONObject root = new JSONObject(json);
+        JSONArray songs = root.optJSONArray("songs");
+        int count = 0;
+        if (songs != null) {
+            for (int i = 0; i < songs.length(); i++) {
+                JSONObject o = songs.optJSONObject(i);
+                if (o == null) continue;
+                String text = o.optString("text", "");
+                if (text.trim().isEmpty()) continue;
+                Track t = new Track();
+                t.title = o.optString("title", "");
+                t.artist = o.optString("artist", "");
+                t.durationMs = o.optLong("durationSec", 0) * 1000L;
+                saveCache(t, text);
+                count++;
+            }
+        }
+        JSONObject offsets = root.optJSONObject("offsets");
+        if (offsets != null) {
+            try {
+                android.content.SharedPreferences.Editor ed = Settings.get().edit();
+                java.util.Iterator<String> it = offsets.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if (k.startsWith("off_") || k.startsWith("dev_")) {
+                        ed.putInt(k, offsets.optInt(k, 0));
+                    }
+                }
+                ed.apply();
+            } catch (Throwable ignored) {}
+        }
+        return count;
     }
 
     // ---------- cache ----------
@@ -294,6 +445,7 @@ public class LyricsRepository {
             FileOutputStream out = new FileOutputStream(cacheFile(t));
             out.write(text.getBytes(StandardCharsets.UTF_8));
             out.close();
+            indexPut(t);
         } catch (Throwable ignored) {}
     }
 
@@ -450,6 +602,7 @@ public class LyricsRepository {
         }
         saveCache(t, c.lyricsText);
         lastSource = "picked by you";
+        markPlain(c.lyricsText);
         return LrcParser.parse(c.lyricsText, t.durationMs);
     }
 
@@ -495,6 +648,7 @@ public class LyricsRepository {
             else if (diffSec <= 5) score += 12;
             else if (diffSec <= 10) score += 4;
             else score -= Math.min(40, diffSec);
+            if (diffSec > 10) score -= 25; // remix/live/sped-up lengths rarely match
         }
         int want = Settings.scriptPref();
         if (want > 0) {
@@ -505,7 +659,7 @@ public class LyricsRepository {
         return score;
     }
 
-    private static double jaccard(String a, String b) {
+    static double jaccard(String a, String b) {
         java.util.Set<String> sa = tokenSet(a);
         java.util.Set<String> sb = tokenSet(b);
         if (sa.isEmpty() || sb.isEmpty()) return 0;

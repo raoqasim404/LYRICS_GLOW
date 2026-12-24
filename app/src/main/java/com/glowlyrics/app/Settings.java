@@ -206,6 +206,30 @@ public final class Settings {
         return r.isEmpty() || r.contains(pkg);
     }
 
+    // ---------- per-device (Bluetooth) sync offset ----------
+    public static Integer deviceOffset(String name) {
+        if (name == null || name.isEmpty()) return null;
+        String k = "dev_" + name;
+        return p.contains(k) ? p.getInt(k, 0) : null;
+    }
+    public static void rememberDeviceOffset(String name, int v) {
+        if (name == null || name.isEmpty()) return;
+        putInt("dev_" + name, v);
+    }
+
+    // ---------- automatic lyrics downloads ----------
+    public static boolean wifiOnlyDownloads() { return b("wifiOnlyDownloads", false); }
+    public static void setWifiOnlyDownloads(boolean v) { putBool("wifiOnlyDownloads", v); }
+
+    /** Songs that still need lyrics: "title|artist|durationSec" entries. */
+    public static java.util.Set<String> autoRetryKeys() {
+        java.util.Set<String> v = p.getStringSet("autoRetryKeys", new HashSet<>());
+        return v == null ? new HashSet<>() : new HashSet<>(v);
+    }
+    public static void setAutoRetryKeys(java.util.Set<String> v) {
+        p.edit().putStringSet("autoRetryKeys", v == null ? new HashSet<>() : v).apply();
+    }
+
     // ---------- per-song sync offset memory ----------
     public static String songKey(String title, String artist) {
         String t = (title == null ? "" : title.toLowerCase(java.util.Locale.US)).replaceAll("[^a-z0-9 ]", " ").trim();

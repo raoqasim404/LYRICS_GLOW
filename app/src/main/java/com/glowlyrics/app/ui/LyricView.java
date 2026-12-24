@@ -1,7 +1,11 @@
 package com.glowlyrics.app.ui;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.PorterDuff;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.BlurMaskFilter;
@@ -101,7 +105,25 @@ public class LyricView extends View {
     // ---- browse-drag state ----
     private float browseY;
     private float browseVel;
+    private float browseStartY;
+    private float browseVelSmooth;
+    private float browseMin;
+    private float browseMax;
+    private boolean browseSpringing;
     private long browseReturnAt;
+    private long lastMoveMs;
+    private float lastMoveY;
+    private boolean longPressFired;
+    private boolean plainMode;
+    private boolean drawPlain;
+    private float[] centerOffs;
+    private final Paint filterPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private Bitmap blurBmp;
+    private Bitmap blurSmallBmp;
+    private Canvas blurCanvas;
+    private Canvas blurSmallCanvas;
+    private int blurBmpW = -1, blurBmpH = -1;
+    private boolean blurBroken;
     private boolean interacting;
     private boolean dragging;
     private float touchDownX, touchDownY;
@@ -117,6 +139,7 @@ public class LyricView extends View {
                 int idx = (int) band[2];
                 if (idx >= 0 && idx < ls.size()) {
                     try { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } catch (Throwable ignored) {}
+                    longPressFired = true;
                     longPressListener.onLineLongPress(idx, (long) band[3], ls.get(idx).text);
                 }
                 return;
@@ -206,6 +229,8 @@ public class LyricView extends View {
         kickLoop();
     }
 
+    public void setPlainMode(boolean p) { this.plainMode = p; invalidate(); }
+
     public boolean isDemo() { return demo; }
     public boolean isPlayingNow() { return lastPlayingNow; }
 
@@ -242,9 +267,9 @@ public class LyricView extends View {
     private boolean needsRedraw() {
         if (demo) return true;
         if (interacting) return true;
-        if (browseVel != 0f) return true;
+        if (browseVel != 0f || browseSpringing) return true;
         long now = SystemClock.elapsedRealtime();
-        if (browseReturnAt > 0 && now >= browseReturnAt) return true;
+        if (browseY != 0f && browseReturnAt > 0 && now >= browseReturnAt) return true;
         if (lastPlayingNow) return true;
         if (!springSettled) return true;
         return now - lineChangeMs < 900;
@@ -487,6 +512,27 @@ public class LyricView extends View {
         return -c;
     }
 
+    /** Cumulative center offsets for every line relative to the anchor (one O(n) pass). */
+    private float[] computeCenterOffs(List<LyricLine> ls, int anchor, int widthPx) {
+        if (centerOffs == null || centerOffs.length != ls.size()) {
+            centerOffs = new float[ls.size()];
+        }
+        float gap = lineGapPx();
+        if (ls.isEmpty()) return centerOffs;
+        centerOffs[anchor] = 0f;
+        for (int i = anchor + 1; i < ls.size(); i++) {
+            centerOffs[i] = centerOffs[i - 1]
+                    + heightFor(ls.get(i - 1), i - 1 == anchor, widthPx) / 2f + gap
+                    + heightFor(ls.get(i), false, widthPx) / 2f;
+        }
+        for (int i = anchor - 1; i >= 0; i--) {
+            centerOffs[i] = centerOffs[i + 1]
+                    - (heightFor(ls.get(i), false, widthPx) / 2f + gap
+                    + heightFor(ls.get(i + 1), i + 1 == anchor, widthPx) / 2f);
+        }
+        return centerOffs;
+    }
+
     private void stepSprings(long now) {
         float dt = (now - lastDrawMs) / 1000f;
         lastDrawMs = now;
@@ -504,20 +550,33 @@ public class LyricView extends View {
                 springSettled = true;
             }
         }
-        // browse glide-back: holds for 3s after release, then springs home
-        if (!interacting && browseReturnAt > 0 && now >= browseReturnAt) {
-            float accel = -k * browseY - c * browseVel;
-            browseVel += accel * dt;
-            browseY += browseVel * dt;
-            if (Math.abs(browseY) < 0.6f && Math.abs(browseVel) < 6f) {
-                browseY = 0f;
-                browseVel = 0f;
-                browseReturnAt = 0;
+        // browse: momentum glide after release, 3s hold, then spring home
+        if (!interacting && (browseY != 0f || browseVel != 0f || browseSpringing)) {
+            if (!browseSpringing) {
+                if (browseVel != 0f) {
+                    browseY += browseVel * dt;
+                    browseVel *= (float) Math.exp(-2.2 * dt);
+                    if (browseY < browseMin) { browseY = browseMin; browseVel = 0f; }
+                    if (browseY > browseMax) { browseY = browseMax; browseVel = 0f; }
+                    if (Math.abs(browseVel) < 24) browseVel = 0f;
+                }
+                if (now >= browseReturnAt && browseReturnAt > 0) {
+                    if (browseVel == 0f && browseY != 0f) browseSpringing = true;
+                    else if (browseVel == 0f) browseReturnAt = 0;
+                }
+            } else {
+                float accel = -k * browseY - c * browseVel;
+                browseVel += accel * dt;
+                browseY += browseVel * dt;
+                if (Math.abs(browseY) < 0.6f && Math.abs(browseVel) < 8f) {
+                    browseY = 0f;
+                    browseVel = 0f;
+                    browseSpringing = false;
+                    browseReturnAt = 0;
+                }
             }
-        } else if (!interacting && browseReturnAt == 0 && browseY != 0f) {
-            browseY = 0f;
-            browseVel = 0f;
         }
+        if (interacting) browseSpringing = false;
     }
 
     // ---------------- measure spec ----------------
@@ -579,6 +638,12 @@ public class LyricView extends View {
 
         int idx = currentIndex(ls, pos);
         int anchor = Math.max(0, idx);
+        drawPlain = boundToPlayback() ? PlaybackState.plainLyrics : plainMode;
+        float[] offs = computeCenterOffs(ls, anchor, w);
+        if (!ls.isEmpty()) {
+            browseMin = -offs[ls.size() - 1];
+            browseMax = -offs[0];
+        }
 
         if (anchor != lastAnchor || idx != lastDrawnIdx) {
             if (lastAnchor != Integer.MIN_VALUE && anchor != lastAnchor) {
@@ -588,7 +653,7 @@ public class LyricView extends View {
                     scrollVel = 0f;
                     springSettled = true;
                 } else {
-                    float off = relCenter(ls, anchor, lastAnchor, w);
+                    float off = offs[lastAnchor];
                     scrollY -= off;
                     springSettled = false;
                 }
@@ -616,21 +681,38 @@ public class LyricView extends View {
         int lo = Math.max(0, anchor - back);
         int hi = Math.min(ls.size() - 1, anchor + fwd);
 
+        // while browsing, also draw the window around where the finger has taken us
+        int browseAnchor = anchor;
+        boolean browsingFar = Math.abs(browseY) > 2f;
+        if (browsingFar) {
+            float bestD = Float.MAX_VALUE;
+            for (int i = 0; i < ls.size(); i++) {
+                float d = Math.abs(offs[i] + browseY);
+                if (d < bestD) { bestD = d; browseAnchor = i; }
+            }
+        }
+        int lo2 = browsingFar ? Math.max(0, browseAnchor - back) : 0;
+        int hi2 = browsingFar ? Math.min(ls.size() - 1, browseAnchor + fwd) : -1;
+        int rangeLo = Math.min(lo, browsingFar ? lo2 : lo);
+        int rangeHi = Math.max(hi, hi2);
+
         tapBands.clear();
 
         for (int pass = 0; pass < 2; pass++) {
-            for (int i = lo; i <= hi; i++) {
+            for (int i = rangeLo; i <= rangeHi; i++) {
+                boolean inWin = (i >= lo && i <= hi) || (browsingFar && i >= lo2 && i <= hi2);
+                if (!inWin) continue;
                 boolean isAnchor = i == anchor;
                 if (pass == 0 && isAnchor) continue;
                 if (pass == 1 && !isAnchor) continue;
                 LyricLine line = ls.get(i);
                 boolean isCurrent = isAnchor && idx >= 0;
                 float hh = isAnchor ? anchorM.hCur : measureFor(line, w).hDim;
-                float centerY = focusY + relCenter(ls, anchor, i, w) + totalScroll;
+                float centerY = focusY + offs[i] + totalScroll;
                 float top = centerY - hh / 2f;
                 if (top + hh < -dp(10) || top > h + dp(10)) continue;
 
-                float norm = anchorH > 0 ? Math.abs(centerY - focusY) / Math.max(1f, anchorH) : 0f;
+                float norm = anchorH > 0 ? Math.abs(centerY - (focusY + browseY)) / Math.max(1f, anchorH) : 0f;
                 float distScale = 1f - 0.16f * Math.min(norm, 1.8f);
 
                 // cascade: each line below starts 40ms after the one above it
@@ -647,6 +729,13 @@ public class LyricView extends View {
                 if (isAnchor) {
                     float a = cascadeAlpha;
                     if (!isCurrent) a *= 0.55f; // intro preview of the first line
+                    // finale: the last line dissolves as the song (and colours) move on
+                    if (isCurrent && idx == ls.size() - 1 && line.endMs > line.startMs && isPlaying) {
+                        long remaining = line.endMs - pos;
+                        if (remaining < 1500) {
+                            a *= 0.3f + 0.7f * Math.max(0f, remaining / 1500f);
+                        }
+                    }
                     drawAnchorLine(canvas, line, top + cascadeY, w, padX, maxTextW, pos, now,
                             a, distScale, isPlaying, anchorM);
                     tapBands.add(new float[]{top, top + hh, i, line.startMs});
@@ -655,24 +744,19 @@ public class LyricView extends View {
                     float alpha = ceiling * (1f - 0.45f * Math.min(norm, 1.2f)) * cascadeAlpha;
                     float size = anchorM.curSize * neighborFactor() * distScale;
 
-                    // depth cue: distant lines soften slightly (glyph-mask blur)
-                    MaskFilter prevMask = null;
-                    if (!compact && norm > 0.35f) {
-                        float r = Math.min(dp(5), norm * dp(4));
-                        if (r > dp(0.5f)) {
-                            prevMask = paint.getMaskFilter();
-                            if (blurMask == null || Math.abs(r - blurMaskRadius) > dp(1)) {
-                                blurMask = new BlurMaskFilter(r, BlurMaskFilter.Blur.NORMAL);
-                                blurMaskRadius = r;
-                            }
-                            paint.setMaskFilter(blurMask);
+                    // depth cue: distant lines soften via a downscale/upscale pass
+                    boolean blurredOk = false;
+                    if (!compact && norm > 0.35f && !line.isInstrumental() && !blurBroken) {
+                        try {
+                            drawDimBlurred(canvas, line, w, padX, top, cascadeY, size, maxTextW, alpha, pos, now, isPlaying);
+                            blurredOk = true;
+                        } catch (Throwable t) {
+                            blurBroken = true;
                         }
                     }
-                    try {
+                    if (!blurredOk) {
                         drawDimLine(canvas, line, w, padX, top + cascadeY + size * baselineFactor(line),
                                 size, maxTextW, alpha, pos, now, isPlaying);
-                    } finally {
-                        if (prevMask != null || paint.getMaskFilter() != null) paint.setMaskFilter(prevMask);
                     }
                     tapBands.add(new float[]{top, top + hh, i, line.startMs});
                 }
@@ -808,6 +892,15 @@ public class LyricView extends View {
             for (int wi = 0; wi < row.words.size(); wi++) {
                 LyricLine.Word word = row.words.get(wi);
                 float ww = row.widths.get(wi);
+                if (drawPlain) {
+                    // plain lyrics: steady warm-white lines, scrollable, no fake highlighting
+                    paint.setShader(null);
+                    paint.clearShadowLayer();
+                    paint.setColor(Settings.withAlpha(SUNG, blockAlpha));
+                    canvas.drawText(word.text, x, baseline, paint);
+                    x += ww + spaceW;
+                    continue;
+                }
                 float p = wordProgress(word, pos);
                 boolean longNote = (word.endMs - word.startMs) > 1000;
 
@@ -882,6 +975,31 @@ public class LyricView extends View {
         return p;
     }
 
+    /** Renders a distant line through a 1/4-size offscreen pass for a soft depth blur. */
+    private void drawDimBlurred(Canvas canvas, LyricLine line, int viewW, float padX, float top, float cascadeY,
+                                float size, float maxTextW, float alpha, long pos, long now, boolean isPlaying) {
+        float factor = lineFactor(line);
+        int blockH = Math.max(8, Math.round(size * factor + dp(10)));
+        int bw = Math.max(8, viewW);
+        if (blurBmp == null || blurBmpW != bw || blurBmpH != blockH) {
+            blurBmp = Bitmap.createBitmap(bw, blockH, Bitmap.Config.ARGB_8888);
+            blurCanvas = new Canvas(blurBmp);
+            int sw = Math.max(4, bw / 4), sh = Math.max(4, blockH / 4);
+            blurSmallBmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            blurSmallCanvas = new Canvas(blurSmallBmp);
+            blurBmpW = bw;
+            blurBmpH = blockH;
+        }
+        int sw = blurSmallBmp.getWidth(), sh = blurSmallBmp.getHeight();
+        blurCanvas.drawColor(0, PorterDuff.Mode.CLEAR);
+        float localBaseline = size * baselineFactor(line) + dp(4);
+        drawDimLine(blurCanvas, line, viewW, padX, localBaseline, size, maxTextW, alpha, pos, now, isPlaying);
+        blurSmallCanvas.drawColor(0, PorterDuff.Mode.CLEAR);
+        blurSmallCanvas.drawBitmap(blurBmp, null, new Rect(0, 0, sw, sh), filterPaint);
+        float destTop = top + cascadeY - dp(4);
+        canvas.drawBitmap(blurSmallBmp, null, new RectF(0, destTop, bw, destTop + blockH), filterPaint);
+    }
+
     private void drawDimLine(Canvas canvas, LyricLine line, int viewW, float padX, float baseline, float size,
                              float maxTextW, float alpha, long pos, long now, boolean isPlaying) {
         paint.setShader(null);
@@ -928,6 +1046,14 @@ public class LyricView extends View {
                 touchLastY = y;
                 dragging = false;
                 interacting = true;
+                longPressFired = false;
+                browseStartY = browseY;      // continue from where the last drag ended
+                browseSpringing = false;
+                browseReturnAt = 0;
+                browseVel = 0f;
+                browseVelSmooth = 0f;
+                lastMoveMs = SystemClock.elapsedRealtime();
+                lastMoveY = y;
                 HANDLER.removeCallbacks(longPressRunnable);
                 if (longPressListener != null) HANDLER.postDelayed(longPressRunnable, 450);
                 kickLoop();
@@ -943,10 +1069,15 @@ public class LyricView extends View {
                 }
                 if (Math.abs(dx) > dp(70)) HANDLER.removeCallbacks(longPressRunnable);
                 if (dragging) {
-                    float maxOff = getHeight() * 0.55f;
-                    browseY = Math.max(-maxOff, Math.min(maxOff, dy));
-                    browseVel = 0f;
-                    browseReturnAt = 0;
+                    browseY = Math.max(browseMin, Math.min(browseMax, browseStartY + dy));
+                    long tNow = SystemClock.elapsedRealtime();
+                    float dtm = (tNow - lastMoveMs) / 1000f;
+                    if (dtm > 0.004f) {
+                        float inst = (y - lastMoveY) / dtm;
+                        browseVelSmooth = 0.65f * browseVelSmooth + 0.35f * inst;
+                        lastMoveMs = tNow;
+                        lastMoveY = y;
+                    }
                     kickLoop();
                 }
                 return true;
@@ -967,9 +1098,16 @@ public class LyricView extends View {
                         return true;
                     }
                     if (wasDragging) {
-                        // hold the browsed position 3s, then glide home
+                        // fling with momentum, hold 3s, then glide home
+                        browseVel = Math.max(-4200f, Math.min(4200f, browseVelSmooth));
                         browseReturnAt = SystemClock.elapsedRealtime() + 3000;
                         HANDLER.postDelayed(this::kickLoop, 3000);
+                        kickLoop();
+                        return true;
+                    }
+                    if (longPressFired) {
+                        // a long-press shares only — never seek, never close
+                        longPressFired = false;
                         return true;
                     }
                     // tap: seek if a line band was hit, else notify empty tap

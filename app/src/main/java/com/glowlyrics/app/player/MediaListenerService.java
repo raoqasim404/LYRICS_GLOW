@@ -1,6 +1,11 @@
 package com.glowlyrics.app.player;
 
 import android.content.ComponentName;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -35,6 +40,8 @@ public class MediaListenerService extends NotificationListenerService {
     private final Runnable rescanRunnable = new Runnable() {
         @Override public void run() { scan(null); }
     };
+    private ConnectivityManager.NetworkCallback netCallback;
+    private boolean netCallbackRegistered;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -64,6 +71,79 @@ public class MediaListenerService extends NotificationListenerService {
                 } catch (Throwable ignored) {}
             }
         }
+        registerNetworkRetry();
+        refreshDeviceName();
+    }
+
+    private void registerNetworkRetry() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    handler.post(MediaListenerService.this::onNetworkBack);
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+            netCallbackRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void onNetworkBack() {
+        refreshDeviceName();
+        Track t = currentTrack;
+        if (t == null) return;
+        boolean missing = PlaybackState.lines == null || PlaybackState.lines.isEmpty();
+        String src = PlaybackState.lyricsSource;
+        if ((missing || "not found".equals(src)) && !"skipped".equals(src)) {
+            lastFetchKey = "";
+            fetchLyricsAsync(t);
+        }
+    }
+
+    private boolean isOnline() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            NetworkCapabilities cap = cm.getNetworkCapabilities(n);
+            return cap != null && cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** Remember the connected Bluetooth output (for its own sync offset). */
+    private void refreshDeviceName() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            String found = "";
+            if (am != null) {
+                for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    int type = d.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                            || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                        CharSequence pn = d.getProductName();
+                        if (pn != null && pn.length() > 0) { found = pn.toString(); break; }
+                    }
+                }
+            }
+            PlaybackState.deviceName = found;
+        } catch (Throwable ignored) {}
+    }
+
+    /** Ads, jingles and podcast episodes should never trigger a lyrics search. */
+    private static boolean isAdOrPodcast(Track t) {
+        if (t == null) return false;
+        if (t.durationMs > 0 && t.durationMs < 20_000) return true;
+        String text = ((t.title == null ? "" : t.title) + " " + (t.artist == null ? "" : t.artist))
+                .toLowerCase(java.util.Locale.US);
+        if (text.contains("advertisement") || text.contains("sponsored") || text.contains("ad break")) return true;
+        if (t.durationMs > 30 * 60 * 1000
+                && (text.contains("podcast") || text.contains("episode") || text.contains("ep. "))) return true;
+        return false;
     }
 
     @Override public void onListenerConnected() {
@@ -179,8 +259,12 @@ public class MediaListenerService extends NotificationListenerService {
 
             PlaybackState.setTrack(c, t);
             PlaybackState.updateFromSession(c.getPlaybackState());
+            refreshDeviceName();
 
-            if (songChanged || !t.key().equals(lastFetchKey)) {
+            if (isAdOrPodcast(t)) {
+                lastFetchKey = t.key();
+                PlaybackState.setLyrics(t.key(), new java.util.ArrayList<>(), "skipped");
+            } else if (songChanged || !t.key().equals(lastFetchKey)) {
                 lastFetchKey = t.key();
                 fetchLyricsAsync(t);
             }
@@ -195,7 +279,11 @@ public class MediaListenerService extends NotificationListenerService {
                 java.util.List<com.glowlyrics.app.model.LyricLine> lines = repo.load(t);
                 Track now = PlaybackState.track;
                 if (now != null && now.sameSong(t)) {
-                    PlaybackState.setLyrics(t.key(), lines, repo.lastSource());
+                    String src = repo.lastSource();
+                    if ((lines == null || lines.isEmpty()) && "not found".equals(src) && !isOnline()) {
+                        src = "no internet — will retry";
+                    }
+                    PlaybackState.setLyrics(t.key(), lines, src, repo.lastWasPlain());
                 }
             } catch (Throwable ignored) {}
         });
@@ -232,6 +320,12 @@ public class MediaListenerService extends NotificationListenerService {
     @Override public void onDestroy() {
         detachCurrent();
         handler.removeCallbacks(rescanRunnable);
+        if (netCallbackRegistered && netCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(netCallback);
+            } catch (Throwable ignored) {}
+        }
         fetchPool.shutdownNow();
         super.onDestroy();
     }

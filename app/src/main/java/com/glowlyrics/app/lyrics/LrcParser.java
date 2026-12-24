@@ -55,7 +55,7 @@ public final class LrcParser {
             while (true) {
                 m.region(consumedEnd, line.length());
                 if (m.lookingAt()) {
-                    tags.add(toMs(m.group(1), m.group(2), m.group(3)) + offset);
+                    tags.add(toMs(m.group(1), m.group(2), m.group(3)) - offset); // positive offset = earlier
                     consumedEnd = m.end();
                 } else break;
             }
@@ -82,7 +82,7 @@ public final class LrcParser {
             if (lastTagEnd >= 0) {
                 addWordChunk(rest.substring(lastTagEnd, wm.start()), lastTagTime, words);
             }
-            lastTagTime = Math.max(0, toMs(wm.group(1), wm.group(2), wm.group(3)) + offset);
+            lastTagTime = Math.max(0, toMs(wm.group(1), wm.group(2), wm.group(3)) - offset);
             lastTagEnd = wm.end();
         }
         if (found) {

@@ -207,6 +207,21 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         if (artistView != null) artistView.setVisibility(bottomVis);
         if (show) {
             if (albumWrap != null) albumWrap.setVisibility(View.GONE);
+            // opening beat: the cover glides in large and settles into the corner
+            if (miniArt != null) {
+                miniArt.setPivotX(miniArt.getWidth() / 2f);
+                miniArt.setPivotY(miniArt.getHeight() / 2f);
+                miniArt.animate().cancel();
+                miniArt.setScaleX(2.4f);
+                miniArt.setScaleY(2.4f);
+                miniArt.setAlpha(0f);
+                miniArt.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(550).start();
+            }
+            if (miniRow != null) {
+                miniRow.animate().cancel();
+                miniRow.setAlpha(0f);
+                miniRow.animate().alpha(1f).setDuration(450).start();
+            }
         } else {
             updateBackground(PlaybackState.track);
         }
@@ -672,6 +687,8 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
                 posView.setText(Ui.formatMs(pos));
             }
         }
+
+        if (artBg != null) artBg.setFrozen(!lyricView.isDemo() && !PlaybackState.isPlaying());
 
         // lock-screen care: dim after 30s idle; close if music stays paused 90s
         if (!lyricView.isDemo()) {
