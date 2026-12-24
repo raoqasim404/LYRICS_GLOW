@@ -68,11 +68,33 @@ jobs:
           (cd dist && sha256sum *.apk | tee SHA256SUMS.txt)
           ls -lh dist
 
+
+      - name: Verify APK contents
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$AAPT2" dump badging dist/LyricsGlow.apk > /tmp/badging.txt 2>&1 || true
+          grep -E "^(package:|sdkVersion|targetSdkVersion|uses-permission|application-label|launchable-activity)" /tmp/badging.txt | head -30 | while IFS= read -r line; do echo "::warning::APK $line"; done
+          unzip -l dist/LyricsGlow.apk | head -25 | while IFS= read -r line; do echo "::notice::ZIP $line"; done
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: LyricsGlow-apk
           path: dist/*
+
+
+      - name: Publish APK to download branch
+        if: startsWith(github.ref, 'refs/heads/arena/')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan apk-download
+          git rm -rf . > /dev/null 2>&1 || true
+          cp dist/LyricsGlow.apk dist/LyricsGlow-release.apk dist/SHA256SUMS.txt .
+          git add LyricsGlow.apk LyricsGlow-release.apk SHA256SUMS.txt
+          git commit -q -m "LyricsGlow APK build ${{ github.sha }}"
+          git push -f origin apk-download
+          echo "::notice::APK published to branch apk-download"
 
       - name: Publish to GitHub Release (branch builds only)
         if: startsWith(github.ref, 'refs/heads/arena/')
