@@ -371,10 +371,11 @@ public class LyricsRepository {
         root.put("songs", songs);
         JSONObject offsets = new JSONObject();
         try {
-            for (java.util.Map.Entry<String, Object> e : Settings.get().getAll().entrySet()) {
-                if ((e.getKey().startsWith("off_") || e.getKey().startsWith("dev_"))
+            for (java.util.Map.Entry<?, ?> e : Settings.get().getAll().entrySet()) {
+                String k = String.valueOf(e.getKey());
+                if ((k.startsWith("off_") || k.startsWith("dev_"))
                         && e.getValue() instanceof Integer) {
-                    offsets.put(e.getKey(), e.getValue());
+                    offsets.put(k, e.getValue());
                 }
             }
         } catch (Throwable ignored) {}
