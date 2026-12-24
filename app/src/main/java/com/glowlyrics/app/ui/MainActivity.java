@@ -78,6 +78,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Settings.init(this);
+        try { com.glowlyrics.app.lyrics.LibraryDownloader.scheduleTriggered(this); } catch (Throwable ignored) {}
         if (!Settings.onboardingDone()) {
             startActivity(new Intent(this, OnboardingActivity.class));
             finish();

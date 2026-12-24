@@ -56,6 +56,8 @@ jobs:
             mkdir -p signing
             printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > signing/lyricsglow.p12
             printf 'storeFile=signing/lyricsglow.p12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$SIGNING_STORE_PASSWORD" "$SIGNING_KEY_ALIAS" "$SIGNING_KEY_PASSWORD" > signing.properties
+            FP=$(keytool -list -v -keystore signing/lyricsglow.p12 -storepass "$SIGNING_STORE_PASSWORD" -alias "$SIGNING_KEY_ALIAS" 2>/dev/null | grep -i "SHA256:" | head -1 | tr -d ' \r')
+            echo "::warning::SIGNING_CERT $FP"
             echo "Signing key restored from GitHub Secrets."
           else
             echo "No signing secrets set — using committed signing/ key (or debug fallback)."

@@ -9,6 +9,7 @@ import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.SystemClock;
+import android.util.Log;
 import android.provider.MediaStore;
 
 import com.glowlyrics.app.Settings;
@@ -25,7 +26,12 @@ import java.util.List;
  * SharedPreferences so any UI (or notification) can observe it.
  */
 public final class LibraryDownloader {
-    public static final int JOB_ID = 20250;
+    // Two jobs on purpose: the content-trigger watcher must NOT be persisted
+    // (Android rejects persisted+trigger), and a manual run must never
+    // replace the watcher registration.
+    public static final int JOB_ID_WATCH = 20250;
+    public static final int JOB_ID = JOB_ID_WATCH;
+    public static final int JOB_ID_NOW = 20251;
 
     public interface Listener {
         void onProgress(int processed, int total, String status);
@@ -36,13 +42,20 @@ public final class LibraryDownloader {
 
     // ---------------- scheduling ----------------
 
-    /** Persisted job that fires when new audio appears in the media library. */
+    /**
+     * Watcher job that fires when new audio appears in the media library.
+     * NOT persisted: Android forbids setPersisted(true) together with a
+     * content trigger (IllegalArgumentException). Instead this is re-armed
+     * from BootReceiver, app start, service start, and after every run.
+     */
     public static void scheduleTriggered(Context ctx) {
         try {
             JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js == null) return;
-            JobInfo info = new JobInfo.Builder(JOB_ID, new ComponentName(ctx, LyricsDownloadJob.class))
-                    .setPersisted(true)
+            if (js == null) {
+                Log.e("LyricsGlow", "scheduleTriggered: no JobScheduler");
+                return;
+            }
+            JobInfo info = new JobInfo.Builder(JOB_ID_WATCH, new ComponentName(ctx, LyricsDownloadJob.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(30 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .setMinimumLatency(2000)
@@ -50,8 +63,13 @@ public final class LibraryDownloader {
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                             JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
                     .build();
-            js.schedule(info);
-        } catch (Throwable ignored) {}
+            int rc = js.schedule(info);
+            if (rc != JobScheduler.RESULT_SUCCESS) {
+                Log.e("LyricsGlow", "scheduleTriggered: schedule() returned " + rc);
+            }
+        } catch (Throwable t) {
+            Log.e("LyricsGlow", "scheduleTriggered failed", t);
+        }
     }
 
     /** Run ASAP (user pressed the button), keeping the content trigger armed afterwards. */
@@ -62,7 +80,7 @@ public final class LibraryDownloader {
             if (js == null) return;
             android.os.PersistableBundle extras = new android.os.PersistableBundle();
             extras.putBoolean("retryOnly", retryOnly);
-            JobInfo info = new JobInfo.Builder(JOB_ID, new ComponentName(ctx, LyricsDownloadJob.class))
+            JobInfo info = new JobInfo.Builder(JOB_ID_NOW, new ComponentName(ctx, LyricsDownloadJob.class))
                     .setPersisted(true)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(30 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
@@ -70,15 +88,20 @@ public final class LibraryDownloader {
                     .setOverrideDeadline(1500)
                     .setExtras(extras)
                     .build();
-            js.schedule(info);
-        } catch (Throwable ignored) {}
+            int rc = js.schedule(info);
+            if (rc != JobScheduler.RESULT_SUCCESS) {
+                Log.e("LyricsGlow", "scheduleNow: schedule() returned " + rc);
+            }
+        } catch (Throwable t) {
+            Log.e("LyricsGlow", "scheduleNow failed", t);
+        }
     }
 
     public static void cancel(Context ctx) {
         setCancel(ctx, true);
         try {
             JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js != null) js.cancel(JOB_ID);
+            if (js != null) js.cancel(JOB_ID_NOW); // watcher stays armed
         } catch (Throwable ignored) {}
     }
 
