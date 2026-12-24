@@ -60,13 +60,15 @@ public final class LibraryDownloader {
             setCancel(ctx, false);
             JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
+            android.os.PersistableBundle extras = new android.os.PersistableBundle();
+            extras.putBoolean("retryOnly", retryOnly);
             JobInfo info = new JobInfo.Builder(JOB_ID, new ComponentName(ctx, LyricsDownloadJob.class))
                     .setPersisted(true)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(30 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .setMinimumLatency(0)
                     .setOverrideDeadline(1500)
-                    .putExtra("retryOnly", retryOnly)
+                    .setExtras(extras)
                     .build();
             js.schedule(info);
         } catch (Throwable ignored) {}
