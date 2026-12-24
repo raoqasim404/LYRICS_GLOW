@@ -19,12 +19,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
+      - name: Ensure Android SDK
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found at $SDKMANAGER - downloading cmdline-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+            curl -sL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
+            cp -r /tmp/cmdtools-extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" || true
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install Gradle 8.7
         run: |
@@ -32,8 +45,20 @@ jobs:
           unzip -q /tmp/gradle.zip -d /opt
           echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
 
-      - name: Build debug + release APKs
-        run: gradle --no-daemon assembleDebug assembleRelease
+      - name: Build APKs
+        run: |
+          set +e
+          gradle --no-daemon assembleDebug assembleRelease > /tmp/build.log 2>&1
+          code=$?
+          echo "gradle exit code: $code"
+          {
+            echo '## Gradle output (tail)'
+            echo '```'
+            tail -120 /tmp/build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -nE "error:|\.java:[0-9]+:|FAILED|FAILURE|What went wrong|Could not resolve|Execution failed|error:" /tmp/build.log | head -45 | while IFS= read -r line; do echo "::error::$line"; done
+          exit $code
 
       - name: Collect APKs
         run: |
@@ -51,16 +76,13 @@ jobs:
 
       - name: Publish to GitHub Release (branch builds only)
         if: startsWith(github.ref, 'refs/heads/arena/')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: apk-latest
-          name: LyricsGlow APK (latest build)
-          body: |
-            Freshly built LyricsGlow APK from branch `${{ github.ref_name }}` (commit ${{ github.sha }}).
-            Install on Android 8.0+, grant the permissions from the in-app checklist, press play in any music app.
-            Debug build: `LyricsGlow.apk` — Release build: `LyricsGlow-release.apk` (same signing key).
-          files: |
-            dist/LyricsGlow.apk
-            dist/LyricsGlow-release.apk
-            dist/SHA256SUMS.txt
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Freshly built LyricsGlow APK from branch ${{ github.ref_name }} (commit ${{ github.sha }}). Install on Android 8.0+, grant the permissions from the in-app checklist, press play in any music app."
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest dist/LyricsGlow.apk dist/LyricsGlow-release.apk dist/SHA256SUMS.txt --clobber
+            gh release edit apk-latest --title "LyricsGlow APK (latest build)" --notes "$NOTES"
+          else
+            gh release create apk-latest dist/LyricsGlow.apk dist/LyricsGlow-release.apk dist/SHA256SUMS.txt --title "LyricsGlow APK (latest build)" --notes "$NOTES"
+          fi
