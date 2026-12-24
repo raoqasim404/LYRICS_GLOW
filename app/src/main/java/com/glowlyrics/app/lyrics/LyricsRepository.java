@@ -76,7 +76,7 @@ public class LyricsRepository {
 
     // ---------- your own files ----------
 
-    private String findLocalText(Track t) {
+    private String findLocalText(Track t) throws Exception {
         String uriStr = Settings.lyricsTreeUri();
         if (uriStr == null || uriStr.isEmpty()) return null;
         Uri tree = Uri.parse(uriStr);
