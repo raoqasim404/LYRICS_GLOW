@@ -260,8 +260,13 @@ public class LyricView extends View {
         }
     }
 
+    private boolean boundFlag;
+
+    /** AOD + overlay set this: position is read live from PlaybackState every frame. */
+    public void setBoundToPlayback(boolean b) { this.boundFlag = b; invalidate(); kickLoop(); }
+
     private boolean boundToPlayback() {
-        return !demo && sourceLines != null && sourceLines == PlaybackState.lines;
+        return !demo && (boundFlag || (sourceLines != null && sourceLines == PlaybackState.lines));
     }
 
     private boolean needsRedraw() {
@@ -949,14 +954,9 @@ public class LyricView extends View {
                     paint.setAlpha(255);
                 }
 
-                // long held notes: a faint white glow while they ring
-                if (longNote && p > 0 && p < 1) {
-                    float glow = 0.22f * (float) Math.sin(p * Math.PI);
-                    paint.setColor(Settings.withAlpha(SUNG, blockAlpha));
-                    paint.setShadowLayer(dp(10), 0, 0, Settings.withAlpha(0xFFFFFFFF, glow));
-                    canvas.drawText(word.text, x, baseline, paint);
-                    paint.clearShadowLayer();
-                }
+                // (long-note glow via setShadowLayer removed in 1.8: shadow
+                // layers force software text rendering and visibly janked
+                // the word sweep on real phones.)
                 canvas.restore();
                 x += ww + spaceW;
             }

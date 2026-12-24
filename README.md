@@ -96,6 +96,16 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 - **10 fonts** (families + weights/styles), home widget visualizer bars and a
   fourth "my theme gradient" widget background
 
+## What's new in 1.8 — the "downloaded but no lyrics" fix
+
+Honest bug-fix release after on-phone testing found real defects:
+
+- **Lyrics you downloaded now actually show.** The on-disk cache key included the track duration to the exact second, but bulk downloads read duration from MediaStore while playback reads it from the media session — routinely 1–2s apart, so the cache lookup missed and the app claimed "no lyrics" for songs it had already downloaded. Cache lookup is now tolerant (index search: same normalised title/artist, durations within 3s, bracketed suffixes like "(Official Audio)" ignored), with unit tests pinning the matcher.
+- **Sync offsets no longer contaminate other songs.** Switching tracks used to copy the previous song's remembered offset into the global offset, so every following song inherited it. Per-song offsets are now layered properly, and the offset slider / tap-to-sync measure against the offset actually being applied.
+- **Floating lyrics are smooth again.** The overlay was fed its playback position by a 120ms service tick (steppy sweep). It now reads the interpolated playback position directly each frame, like the lock screen.
+- **Less lag + battery drain.** The ambient background no longer redraws the whole screen at 60fps forever when idle/frozen, and the expensive `setShadowLayer` text glow was removed from the per-word draw path.
+- **Truthful empty states.** "Finding lyrics…" while searching, "No lyrics found — tap to pick a match" (opens the manual picker) when there really are none, instead of the same hint for every state.
+
 ## What's new in 1.7 — the watcher fix
 
 - **Fixed a real bug**: Android forbids combining `setPersisted(true)` with a media-library content trigger, so the "new song" watcher job in 1.6 could never schedule (the error was swallowed). The watcher is now a separate, un-persisted job re-armed on boot, app start, service start and after every run; manual downloads use their own job ID so they never replace the watcher. Scheduling errors are logged, and a unit test now pins these scheduling rules in CI so the illegal combination cannot creep back.

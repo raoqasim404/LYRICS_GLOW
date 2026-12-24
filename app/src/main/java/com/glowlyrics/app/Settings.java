@@ -232,8 +232,8 @@ public final class Settings {
 
     // ---------- per-song sync offset memory ----------
     public static String songKey(String title, String artist) {
-        String t = (title == null ? "" : title.toLowerCase(java.util.Locale.US)).replaceAll("[^a-z0-9 ]", " ").trim();
-        String a = (artist == null ? "" : artist.toLowerCase(java.util.Locale.US)).replaceAll("[^a-z0-9 ]", " ").trim();
+        String t = (title == null ? "" : title.toLowerCase(java.util.Locale.ROOT)).replaceAll("[^\\p{L}\\p{N} ]+", " ").trim();
+        String a = (artist == null ? "" : artist.toLowerCase(java.util.Locale.ROOT)).replaceAll("[^\\p{L}\\p{N} ]+", " ").trim();
         return "off_" + t + "|" + a;
     }
     public static Integer songOffset(String title, String artist) {

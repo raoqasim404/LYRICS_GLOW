@@ -228,9 +228,9 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         syncLp.topMargin = Ui.dp(this, 14);
-        LinearLayout syncRow = Ui.seekRow(this, "Sync offset", -5000, 5000, Settings.syncOffsetMs(),
+        LinearLayout syncRow = Ui.seekRow(this, "Sync offset", -5000, 5000, PlaybackState.effectiveOffsetMs(),
                 v -> (v >= 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1fs", v / 1000f),
-                v -> { Settings.setSyncOffsetMs(v); PlaybackState.rememberOffset(); });
+                v -> { Settings.setSyncOffsetMs(v); PlaybackState.rememberOffset(v); });
         syncRow.setLayoutParams(syncLp);
         themeCard.addView(syncRow);
         tapSyncBtn = Ui.ghostButton(this, "Fine-tune sync by tapping the beat", v -> onTapSyncTap());
@@ -766,7 +766,7 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
             tapSyncBtn.setText("Tap exactly on the beat… 0/4");
             return;
         }
-        long raw = PlaybackState.positionMsRaw();
+        long raw = PlaybackState.positionMsRaw() + PlaybackState.effectiveOffsetMs();
         int idx = PlaybackState.currentLineIndex(raw);
         com.glowlyrics.app.model.LyricLine cur = PlaybackState.lineAt(idx);
         if (cur != null) {
@@ -776,9 +776,9 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
             long sum = 0;
             for (long e : tapErrors) sum += e;
             long avg = Math.round(sum / (double) tapErrors.size());
-            int next = Math.max(-5000, Math.min(5000, Settings.syncOffsetMs() - (int) avg));
+            int next = Math.max(-5000, Math.min(5000, PlaybackState.effectiveOffsetMs() - (int) avg));
             Settings.setSyncOffsetMs(next);
-            PlaybackState.rememberOffset();
+            PlaybackState.rememberOffset(next);
             tapSyncActive = false;
             tapSyncBtn.setText("Fine-tune sync by tapping the beat");
             toast("Sync adjusted — offset now " + (next >= 0 ? "+" : "") + next + " ms");
@@ -976,8 +976,21 @@ public class MainActivity extends Activity implements PlaybackState.Listener {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+                if (getIntent() != null && getIntent().getBooleanExtra("open_picker", false)) {
+            getIntent().removeExtra("open_picker");
+            openCandidatePicker();
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
+                if (getIntent() != null && getIntent().getBooleanExtra("open_picker", false)) {
+            getIntent().removeExtra("open_picker");
+            openCandidatePicker();
+        }
         if (previewLyric != null) previewLyric.setDemo(true);
         PlaybackState.addListener(this);
         handler.removeCallbacks(ticker);

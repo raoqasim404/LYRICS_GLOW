@@ -37,6 +37,7 @@ public class MediaListenerService extends NotificationListenerService {
     private Track currentTrack;
     private CtrlCallback currentCallback;
     private String lastFetchKey = "";
+    private Track lastFetchTrack;
     private final Runnable rescanRunnable = new Runnable() {
         @Override public void run() { scan(null); }
     };
@@ -97,6 +98,7 @@ public class MediaListenerService extends NotificationListenerService {
         String src = PlaybackState.lyricsSource;
         if ((missing || "not found".equals(src)) && !"skipped".equals(src)) {
             lastFetchKey = "";
+            lastFetchTrack = null;
             fetchLyricsAsync(t);
         }
     }
@@ -264,8 +266,9 @@ public class MediaListenerService extends NotificationListenerService {
             if (isAdOrPodcast(t)) {
                 lastFetchKey = t.key();
                 PlaybackState.setLyrics(t.key(), new java.util.ArrayList<>(), "skipped");
-            } else if (songChanged || !t.key().equals(lastFetchKey)) {
+            } else if (songChanged || lastFetchTrack == null || !lastFetchTrack.sameSong(t)) {
                 lastFetchKey = t.key();
+                lastFetchTrack = t;
                 fetchLyricsAsync(t);
             }
             if (Settings.anySurface()) LyricsService.ensureStarted(this);
@@ -275,6 +278,7 @@ public class MediaListenerService extends NotificationListenerService {
     private void fetchLyricsAsync(final Track t) {
         fetchPool.execute(() -> {
             try {
+                try { PlaybackState.setLyrics(t.key(), new java.util.ArrayList<>(), "loading"); } catch (Throwable ignored) {}
                 LyricsRepository repo = new LyricsRepository(MediaListenerService.this);
                 java.util.List<com.glowlyrics.app.model.LyricLine> lines = repo.load(t);
                 Track now = PlaybackState.track;

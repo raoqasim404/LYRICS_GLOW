@@ -29,6 +29,7 @@ public class ArtBackgroundView extends View {
     private static final float[] PHASE = {0.3f, 2.1f, 4.0f, 5.2f};
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF scratchRect = new RectF();
     private final Choreographer choreographer = Choreographer.getInstance();
     private boolean framePosted;
     private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
@@ -36,7 +37,9 @@ public class ArtBackgroundView extends View {
             framePosted = false;
             if (!isAttachedToWindow() || !isShown()) return;
             invalidate();
-            postFrame();
+            // Stop once the crossfade is done and the drift is frozen: a
+            // permanent 60fps full-screen redraw was pure battery + jank.
+            if (blending || !frozen) postFrame();
         }
     };
 
@@ -57,6 +60,8 @@ public class ArtBackgroundView extends View {
         if (f == frozen) return;
         frozen = f;
         lastDrawMs = SystemClock.elapsedRealtime();
+        invalidate();
+        postFrame();
     }
 
     /** New artwork palette (3-4 colors). Crossfades over 800ms. */
@@ -167,8 +172,8 @@ public class ArtBackgroundView extends View {
             int a = Math.round(255 * alpha * 0.85f);
             paint.setAlpha(a);
             Bitmap sprite = spriteFor(cols[i]);
-            RectF dst = new RectF(cx - r, cy - r, cx + r, cy + r);
-            canvas.drawBitmap(sprite, null, dst, paint);
+            scratchRect.set(cx - r, cy - r, cx + r, cy + r);
+            canvas.drawBitmap(sprite, null, scratchRect, paint);
         }
         paint.setAlpha(255);
     }

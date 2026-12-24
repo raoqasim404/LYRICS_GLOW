@@ -342,7 +342,7 @@ public class LyricsRepository {
     public boolean isCached(Track t) {
         try {
             if (t == null) return false;
-            File f = cacheFile(t);
+            File f = resolveCacheFile(t);
             return f.exists() && f.length() > 0;
         } catch (Throwable ignored) {
             return false;
@@ -436,8 +436,80 @@ public class LyricsRepository {
         return new File(cacheDir(), sha1(key) + ".lrc");
     }
 
+
+    /**
+     * Cache lookup that tolerates the small real differences between
+     * sources: MediaStore duration (bulk download) vs player session
+     * duration (playback) routinely differ by a second or two, and titles
+     * by bracketed suffixes like "(Official Audio)". The exact-second hash
+     * missed in all those cases and showed "no lyrics" for songs whose
+     * lyrics were already downloaded.
+     */
+    private File resolveCacheFile(Track t) {
+        File exact = cacheFile(t);
+        if (exact.exists()) return exact;
+        try {
+            String sha = bestCacheMatch(readIndex(), t.title, t.artist, t.durationMs);
+            if (sha != null) {
+                File f = new File(cacheDir(), sha + ".lrc");
+                if (f.exists()) return f;
+            }
+        } catch (Throwable ignored) {}
+        return exact;
+    }
+
+    private static String stripBrackets(String s) {
+        if (s == null) return "";
+        return s.replaceAll("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}", " ");
+    }
+
+    /**
+     * Pure matcher (unit-tested). Index maps sha -> [title, artist, durationSec].
+     * Returns the best-matching sha, or null. Title must match (exact, bracket-
+     * stripped, or containment), artist must match/contain or be unknown, and
+     * durations must agree within 3 seconds when both are known.
+     */
+    static String bestCacheMatch(java.util.Map<String, String[]> index,
+                                 String title, String artist, long durationMs) {
+        if (index == null || index.isEmpty()) return null;
+        String wantT = norm(title);
+        String wantTs = norm(stripBrackets(title));
+        String wantA = norm(artist);
+        long wantSec = durationMs > 0 ? durationMs / 1000 : -1;
+        String best = null;
+        long bestDelta = Long.MAX_VALUE;
+        int bestScore = -1;
+        for (java.util.Map.Entry<String, String[]> e : index.entrySet()) {
+            String[] v = e.getValue();
+            if (v == null || v.length < 3) continue;
+            String t = norm(v[0]);
+            String ts = norm(stripBrackets(v[0]));
+            String a = norm(v[1]);
+            int score;
+            if (wantT.equals(t) && !wantT.isEmpty()) score = 3;
+            else if (!wantTs.isEmpty() && wantTs.equals(ts)) score = 2;
+            else if (wantTs.length() >= 4 && ts.length() >= 4
+                    && (ts.contains(wantTs) || wantTs.contains(ts))) score = 1;
+            else continue;
+            boolean artistOk = wantA.isEmpty() || a.isEmpty() || wantA.equals(a)
+                    || a.contains(wantA) || wantA.contains(a);
+            if (!artistOk) continue;
+            if (wantA.equals(a) && !wantA.isEmpty()) score += 1;
+            long sec = -1;
+            try { sec = Long.parseLong(v[2]); } catch (Throwable ignored) {}
+            long delta = (wantSec >= 0 && sec >= 0) ? Math.abs(wantSec - sec) : 0;
+            if (wantSec >= 0 && sec >= 0 && delta > 3) continue;
+            if (score > bestScore || (score == bestScore && delta < bestDelta)) {
+                best = e.getKey();
+                bestScore = score;
+                bestDelta = delta;
+            }
+        }
+        return best;
+    }
+
     private String readCache(Track t) throws Exception {
-        File f = cacheFile(t);
+        File f = resolveCacheFile(t);
         if (!f.exists()) return null;
         FileInputStream in = new FileInputStream(f);
         try { return readAll(in); } finally { in.close(); }

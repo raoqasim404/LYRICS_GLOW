@@ -196,6 +196,19 @@ public class LyricsService extends Service {
 
     // ---------------- tick ----------------
 
+    private void updateOverlayHint() {
+        if (overlayLyric == null) return;
+        String src = PlaybackState.lyricsSource == null ? "" : PlaybackState.lyricsSource;
+        String h;
+        if (!PlaybackState.hasTrack()) h = "Play music to see lyrics glow";
+        else if ("loading".equals(src)) h = "Finding lyrics\u2026";
+        else if ("not found".equals(src)) h = "No lyrics found for this song";
+        else if ("skipped".equals(src)) h = "No lyrics shown for this track";
+        else if (src.startsWith("no internet")) h = "No internet \u2014 will retry";
+        else h = "Play music to see lyrics glow";
+        overlayLyric.setEmptyHint(h);
+    }
+
     private void doTick() {
         try {
             Track track = PlaybackState.track;
@@ -225,6 +238,10 @@ public class LyricsService extends Service {
                 if (overlayLyricTagMismatch()) overlayLyric.setLines(PlaybackState.lines);
             }
 
+            if (overlayLyric != null
+                    && (PlaybackState.lines == null || PlaybackState.lines.isEmpty())) {
+                updateOverlayHint();
+            }
             int idx = PlaybackState.currentLineIndex(pos);
             if (overlayLyric != null) {
                 overlayLyric.setPositionMs(pos);
@@ -420,6 +437,7 @@ public class LyricsService extends Service {
         overlayLyric.setMode(LyricView.MODE_COMPACT);
         overlayLyric.setColors(colors);
         overlayLyric.setLines(PlaybackState.lines);
+        overlayLyric.setBoundToPlayback(true);
         overlayLyric.setEmptyHint("Play music to see lyrics glow");
         LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

@@ -55,11 +55,9 @@ public final class PlaybackState {
             lyricsKey = "";
             if (t != null) {
                 Settings.setLastTrack(t.title, t.artist);
-                // restore this song's remembered sync offset, if any
-                try {
-                    Integer remembered = Settings.songOffset(t.title, t.artist);
-                    if (remembered != null) Settings.setSyncOffsetMs(remembered);
-                } catch (Throwable ignored) {}
+                // NOTE: per-song offsets are layered in effectiveOffsetMs();
+                // never write them into the global syncOffsetMs here, or the
+                // next song (with no remembered offset) inherits this one's.
             }
             notifyTrack(t);
         }
@@ -177,9 +175,8 @@ public final class PlaybackState {
     }
 
     /** Persist the current global offset against the current song + output device. */
-    public static void rememberOffset() {
+    public static void rememberOffset(int v) {
         try {
-            int v = Settings.syncOffsetMs();
             if (track != null) Settings.rememberSongOffset(track.title, track.artist, v);
             Settings.rememberDeviceOffset(deviceName, v);
         } catch (Throwable ignored) {}

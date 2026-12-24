@@ -439,7 +439,11 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
             if (!lyricView.isDemo()) transport(dir > 0 ? "next" : "prev");
         });
         lyricView.setOnLineLongPressListener((index, startMs, text) -> shareLine(text));
-        lyricView.setOnEmptyTapListener(this::toggleControlsFromTap);
+        lyricView.setBoundToPlayback(true);
+        lyricView.setOnEmptyTapListener(() -> {
+            if ("not found".equals(PlaybackState.lyricsSource)) openLyricsPicker();
+            else toggleControlsFromTap();
+        });
         LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         content.addView(lyricView, lyricLp);
@@ -556,6 +560,29 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         } catch (Throwable ignored) {}
     }
 
+    private void updateEmptyHint() {
+        if (lyricView == null || lyricView.isDemo()) return;
+        String src = PlaybackState.lyricsSource == null ? "" : PlaybackState.lyricsSource;
+        String h;
+        if (!PlaybackState.hasTrack()) h = "Play music to see lyrics glow";
+        else if ("loading".equals(src)) h = "Finding lyrics\u2026";
+        else if ("not found".equals(src)) h = "No lyrics found for this song \u2014 tap to pick a match";
+        else if ("skipped".equals(src)) h = "No lyrics shown for this track";
+        else if (src.startsWith("no internet")) h = "No internet \u2014 will retry when you're back online";
+        else h = "Play music to see lyrics glow";
+        lyricView.setEmptyHint(h);
+    }
+
+    private void openLyricsPicker() {
+        try {
+            android.content.Intent i = new android.content.Intent(this, MainActivity.class);
+            i.putExtra("open_picker", true);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Throwable ignored) {}
+    }
+
     @Override public void onTrackChanged(Track track) {
         if (track == null || lyricView == null) return;
         if (lyricView.isDemo()) return;
@@ -572,12 +599,14 @@ public class AodActivity extends Activity implements PlaybackState.Listener {
         lyricView.setColors(Settings.resolveColors(track.artwork));
         updateBackground(track);
         lyricView.setLines(PlaybackState.lines);
+        updateEmptyHint();
         updatePlayIcon();
     }
 
     @Override public void onLyricsChanged(List<com.glowlyrics.app.model.LyricLine> lines) {
         if (lyricView == null || lyricView.isDemo()) return;
         lyricView.setLines(lines);
+        updateEmptyHint();
     }
 
     @Override public void onPlaybackChanged() {
