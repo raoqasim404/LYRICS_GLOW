@@ -33,6 +33,28 @@ public final class LibraryDownloader {
     public static final int JOB_ID = JOB_ID_WATCH;
     public static final int JOB_ID_NOW = 20251;
 
+    /**
+     * Scheduling contract shared by the builder code and JobSchedulingTest.
+     * Android throws IllegalArgumentException for a PERSISTED job that also
+     * carries a content trigger (schedule() fails and the job never runs),
+     * so the watcher MUST stay un-persisted; the manual job has no trigger
+     * and may be persisted. The two id's must never collide, or a manual
+     * run would replace the watcher registration.
+     */
+    static final class JobSpec {
+        final int id;
+        final boolean persisted;
+        final boolean hasTrigger;
+        JobSpec(int id, boolean persisted, boolean hasTrigger) {
+            this.id = id;
+            this.persisted = persisted;
+            this.hasTrigger = hasTrigger;
+        }
+    }
+
+    static JobSpec watcherSpec() { return new JobSpec(JOB_ID_WATCH, false, true); }
+    static JobSpec manualSpec() { return new JobSpec(JOB_ID_NOW, true, false); }
+
     public interface Listener {
         void onProgress(int processed, int total, String status);
         void onFinished(int downloaded, int already, int failed, boolean cancelled, boolean waitingForWifi);
@@ -55,14 +77,18 @@ public final class LibraryDownloader {
                 Log.e("LyricsGlow", "scheduleTriggered: no JobScheduler");
                 return;
             }
-            JobInfo info = new JobInfo.Builder(JOB_ID_WATCH, new ComponentName(ctx, LyricsDownloadJob.class))
+            JobSpec spec = watcherSpec();
+            JobInfo.Builder b = new JobInfo.Builder(spec.id, new ComponentName(ctx, LyricsDownloadJob.class))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(30 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-                    .setMinimumLatency(2000)
-                    .addTriggerContentUri(new JobInfo.TriggerContentUri(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                            JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
-                    .build();
+                    .setMinimumLatency(2000);
+            if (spec.persisted) b.setPersisted(true);
+            if (spec.hasTrigger) {
+                b.addTriggerContentUri(new JobInfo.TriggerContentUri(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS));
+            }
+            JobInfo info = b.build();
             int rc = js.schedule(info);
             if (rc != JobScheduler.RESULT_SUCCESS) {
                 Log.e("LyricsGlow", "scheduleTriggered: schedule() returned " + rc);
@@ -80,8 +106,10 @@ public final class LibraryDownloader {
             if (js == null) return;
             android.os.PersistableBundle extras = new android.os.PersistableBundle();
             extras.putBoolean("retryOnly", retryOnly);
-            JobInfo info = new JobInfo.Builder(JOB_ID_NOW, new ComponentName(ctx, LyricsDownloadJob.class))
-                    .setPersisted(true)
+            JobSpec spec = manualSpec();
+            JobInfo.Builder b = new JobInfo.Builder(spec.id, new ComponentName(ctx, LyricsDownloadJob.class));
+            if (spec.persisted) b.setPersisted(true);
+            JobInfo info = b
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setBackoffCriteria(30 * 60 * 1000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .setMinimumLatency(0)

@@ -98,7 +98,7 @@ title, artist and duration to LRCLIB. Settings and cached lyrics stay on your ph
 
 ## What's new in 1.7 — the watcher fix
 
-- **Fixed a real bug**: Android forbids combining `setPersisted(true)` with a media-library content trigger, so the "new song" watcher job in 1.6 could never schedule (the error was swallowed). The watcher is now a separate, un-persisted job re-armed on boot, app start, service start and after every run; manual downloads use their own job ID so they never replace the watcher. Scheduling errors are logged, and a Robolectric test now proves both jobs schedule correctly in CI.
+- **Fixed a real bug**: Android forbids combining `setPersisted(true)` with a media-library content trigger, so the "new song" watcher job in 1.6 could never schedule (the error was swallowed). The watcher is now a separate, un-persisted job re-armed on boot, app start, service start and after every run; manual downloads use their own job ID so they never replace the watcher. Scheduling errors are logged, and a unit test now pins these scheduling rules in CI so the illegal combination cannot creep back.
 - Fresh signing key rotated in; the build prints the signing-cert fingerprint when it restores the key from GitHub Secrets.
 
 ## What's new in 1.6 — Background downloads
