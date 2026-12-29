@@ -48,7 +48,7 @@ class Stage extends View {
   float volX0(){ return 62*d; } float volX1(){ return getWidth()-104*d; }
   /** 0 prev, 1 play/pause, 2 next, 3 shuffle, 4 repeat, 5 favourite; -1 none. Seek/volume drags go through deckTouch. */
   int button(float x,float y){ if(!controls||getWidth()==0)return -1; float W=getWidth(),mid=W/2f,ty=transportY(),u=unit(),by=bottomY();
-    if(Math.hypot(x-mid,y-ty)<44*d)return 1;
+    if(Math.hypot(x-mid,y-ty)<40*d)return 1;
     if(Math.hypot(x-(mid-u),y-ty)<36*d)return 0;
     if(Math.hypot(x-(mid+u),y-ty)<36*d)return 2;
     if(Math.hypot(x-(mid-2*u),y-ty)<36*d)return 3;
@@ -58,7 +58,7 @@ class Stage extends View {
   boolean deckTouch(MotionEvent e){ if(!controls||getWidth()==0)return false;
     int a=e.getActionMasked(); float x=e.getX(),y=e.getY();
     if(a==MotionEvent.ACTION_DOWN){
-      if(Math.abs(y-seekY())<22*d&&x>=trackX0()-16*d&&x<=trackX1()+16*d){dragSeek=true;dragSeekFrac=frac(x,trackX0(),trackX1());invalidate();return true;}
+      if(Math.abs(y-seekY())<18*d&&x>=trackX0()-16*d&&x<=trackX1()+16*d){dragSeek=true;dragSeekFrac=frac(x,trackX0(),trackX1());invalidate();return true;}
       if(Math.abs(y-bottomY())<22*d&&x>=volX0()-12*d&&x<=volX1()+12*d){dragVol=true;dragVolFrac=frac(x,volX0(),volX1());Deck.setVolumeFrac(getContext(),dragVolFrac);invalidate();return true;}
       return false; }
     if(dragSeek){ if(a==MotionEvent.ACTION_MOVE)dragSeekFrac=frac(x,trackX0(),trackX1());
@@ -83,10 +83,10 @@ class Stage extends View {
     int W=getWidth(),H=getHeight(); float zb=1.06f+0.05f*(float)Math.sin(tSec/7f+f*1.3f);
     float sc=Math.max(W/(float)b.getWidth(),H/(float)b.getHeight())*zb, dw=b.getWidth()*sc, dh=b.getHeight()*sc;
     float ox=(W-dw)/2+W*0.012f*(float)Math.sin(tSec/11f+f*2f), oy=(H-dh)/2+H*0.012f*(float)Math.cos(tSec/13f+f);
-    p.setAlpha(255); p.setStyle(Paint.Style.FILL); c.drawBitmap(b,null,new RectF(ox,oy,ox+dw,oy+dh),p); }
+    p.setAlpha(255); p.setStyle(Paint.Style.FILL); p.setShader(null); c.drawBitmap(b,null,new RectF(ox,oy,ox+dw,oy+dh),p); }
   void glow(Canvas c,int f,float tSec){ int W=getWidth(),H=getHeight();
     float gx=W*(0.5f+0.32f*(float)Math.sin(tSec*0.11f+f*2.1f)), gy=H*0.16f, gr=Math.max(W,H)*0.55f;
-    int col=AC[12+f]; Shader sh=new RadialGradient(gx,gy,gr,col&0x00FFFFFF,col&0xFFFFFF,Shader.TileMode.CLAMP);
+    int col=AC[12+f]; Shader sh=new RadialGradient(gx,gy,gr,col&0x00FFFFFF|(170<<24),col&0x00FFFFFF,Shader.TileMode.CLAMP);
     p.setStyle(Paint.Style.FILL); p.setShader(sh); p.setAlpha(52); c.drawRect(0,0,W,H,p); p.setShader(null); p.setAlpha(255);
     if(f==0){ long ph=(long)tSec*1000%9000; if(ph<140||ph>250&&ph<360){ p.setColor(0xFFFFFFFF); p.setAlpha((int)(70*(1-ph%250/250f))); c.drawRect(0,0,W,H,p); p.setAlpha(255);
       p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.2f*d); p.setColor(0xE6DCEEFF); p.setShadowLayer(18*d,0,0,0xFFBFD4FF);
@@ -169,20 +169,20 @@ class Stage extends View {
       cl=measure(seq,zw,big*sf,FG[look],mo==4?255:(int)(255*e),look,cen,ls);
       pv=prev==null||prev.isEmpty()?null:measure(prev,zw,big*0.5f*sf,FG[look],75,look,cen,ls);
       nx=next==null||next.isEmpty()?null:measure(next,zw,big*0.55f*sf,FG[look],110,look,cen,ls);
-      total=(pv!=null?pv.h+12*d:0)+cl.h+(nx!=null?16*d+nx.h:0);
+      total=(pv!=null?pv.h+18*d:0)+cl.h+(nx!=null?16*d+nx.h:0);
       if(total<=zh)break; }
     if(total>zh){ float cy=zy0+Math.max(0,(zh-cl.h)/2); drawLay(c,cl,zx0,cy); return; }
-    float stackTop=anchorY-(pv!=null?pv.h+12*d:0);
+    float stackTop=anchorY-(pv!=null?pv.h+18*d:0);
     if(stackTop<zy0)stackTop=zy0;
     if(stackTop+total>zy1)stackTop=zy1-total;
     if(stackTop<zy0)stackTop=zy0;
     float y=stackTop;
-    if(pv!=null){ drawLay(c,pv,zx0,y); y+=pv.h+12*d; }
+    if(pv!=null){ drawLay(c,pv,zx0,y); y+=pv.h+18*d; }
     float dy=mo==0?(1-e)*30*d:0, dx=mo==3?(1-e)*getWidth()*0.35f:0;
     c.save(); if(mo==2){float z=0.82f+0.18f*e; c.scale(z,z,getWidth()/2f,y+cl.h/2);}
     if(dx!=0||dy!=0)c.translate(dx,dy);
     drawLay(c,cl,zx0,y); c.restore();
-    y+=cl.h; if(nx!=null)drawLay(c,nx,zx0,y+16*d); }
+    y+=cl.h; if(nx!=null){ float ny=y+16*d; if(look<12)ny=Math.max(ny,Math.min(getHeight()*0.58f,zy1-nx.h)); drawLay(c,nx,zx0,ny); } }
   void drawLay(Canvas c,Lay o,float x,float y){ if(o==null||o.l==null)return; c.save(); c.translate(x,y); o.l.draw(c); c.restore(); }
   /** Short single-line helper (look label, template name). */
   void text(Canvas c,CharSequence s,float x,float y,float maxH,float size,int color,int alpha,int look,boolean bottom){

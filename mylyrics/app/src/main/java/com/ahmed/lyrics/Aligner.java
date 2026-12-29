@@ -32,7 +32,7 @@ class Aligner {
   static void status(Context c,String s,String cur,int done,int total,String err){
     c.getSharedPreferences("align",0).edit().putString("status",s).putString("current",cur==null?"":cur)
       .putInt("done",done).putInt("total",total).putString("error",err==null?"":err).putLong("updated",System.currentTimeMillis()).apply(); }
-  static void startAsync(Context c,Runnable done){ if(!running.compareAndSet(false,true))return; stop=false;
+  static void startAsync(Context c,Runnable done){ if(!running.compareAndSet(false,true)){ if(done!=null)done.run(); return; } stop=false;
     ex.execute(new Runnable(){public void run(){ try{ processQueue(c.getApplicationContext()); }
       catch(Throwable e){ try{status(c,"Stopped with an error","",0,0,e.getClass().getSimpleName());}catch(Exception ignored){} }
       finally{ running.set(false); if(done!=null)done.run(); } }}); }
@@ -65,7 +65,7 @@ class Aligner {
         status(c,"Aligning while charging…",s[0],done,todo.size(),"");
         try{ if(processSong(c,env,demucs,mms,s[0],s[1],s[2],dur))done++; }
         catch(Throwable e){ status(c,"Aligning while charging…",s[0],done,todo.size(),s[0]+": "+e.getClass().getSimpleName()); }
-        status(c,"Aligning","",done,todo.size(),""); }
+        }
       status(c,stop?"Stopped":"Finished ✓  "+done+" of "+todo.size()+" songs word-timed","",done,todo.size(),"");
     }catch(Throwable e){ status(c,"Aligner stopped: "+e.getClass().getSimpleName(),"",0,0,""); }
     finally{ try{if(demucs!=null)demucs.close();}catch(Exception e){} try{if(mms!=null)mms.close();}catch(Exception e){}

@@ -3,7 +3,7 @@ import android.app.Activity; import android.content.Intent; import android.net.U
 public class Main extends Activity {
   LinearLayout l;
   public void onCreate(Bundle b){super.onCreate(b);l=new LinearLayout(this);l.setOrientation(1);l.setPadding(48,96,48,48);setContentView(l);}
-  protected void onResume(){super.onResume();Listener.heal(this);draw();}
+  protected void onResume(){super.onResume();Listener.heal(this);AlignJob.schedule(this);draw();}
   public void onRequestPermissionsResult(int c,String[] p,int[] r){draw();}
   boolean has(String p){return checkSelfPermission(p)==0;}
   Stage stage;
@@ -19,7 +19,7 @@ public class Main extends Activity {
     if(Build.VERSION.SDK_INT>=30&&!Environment.isExternalStorageManager())add("Allow reading my .lrc files",4);
     if(!((PowerManager)getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()))add("Keep lyrics running (battery)",8);
     if(Build.MANUFACTURER.equalsIgnoreCase("Xiaomi")&&!getSharedPreferences("cfg",0).getBoolean("auto",false))add("Turn on Autostart",9);
-    add("Show lyrics",5);add("More",6); if(Build.MANUFACTURER.equalsIgnoreCase("Xiaomi")&&!getSharedPreferences("cfg",0).getBoolean("xm",false))add("Xiaomi: allow Show on lock screen",7);}
+    add("Show lyrics",5);add("More",6);add("Word sync status",11); if(Build.MANUFACTURER.equalsIgnoreCase("Xiaomi")&&!getSharedPreferences("cfg",0).getBoolean("xm",false))add("Xiaomi: allow Show on lock screen",7);}
   void act(int k){
     if(k==7)getSharedPreferences("cfg",0).edit().putBoolean("xm",true).apply();
     if(k==1)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));

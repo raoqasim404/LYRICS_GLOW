@@ -5,17 +5,19 @@ import java.util.*;
 /** Uniform player-deck state: shuffle/repeat via MediaControllerCompat (the platform
  *  MediaController has no shuffle/repeat mode), volume via AudioManager, favourites locally. */
 class Deck {
-  private static MediaControllerCompat compat; private static Object token;
+  private static MediaControllerCompat compat; private static Object token; private static MediaControllerCompat.Callback cb;
   private static volatile int shuffle=-1, repeat=-1;
   static MediaControllerCompat ensure(Context c){
     MediaController p=Listener.player; if(p==null)return null;
     Object t=p.getSessionToken();
-    if(compat==null||!t.equals(token)){ token=t; shuffle=-1; repeat=-1;
+    if(compat==null||t!=token){ token=t; shuffle=-1; repeat=-1;
+      try{ if(compat!=null&&cb!=null)compat.unregisterCallback(cb); }catch(Exception e){}
+      cb=new MediaControllerCompat.Callback(){
+        public void onShuffleModeChanged(int m){shuffle=m;}
+        public void onRepeatModeChanged(int m){repeat=m;}
+        public void onSessionReady(){ try{shuffle=compat.getShuffleMode();repeat=compat.getRepeatMode();}catch(Exception e){} } };
       try{ compat=new MediaControllerCompat(c.getApplicationContext(),android.support.v4.media.session.MediaSessionCompat.Token.fromToken(t));
-        compat.registerCallback(new MediaControllerCompat.Callback(){
-          public void onShuffleModeChanged(int m){shuffle=m;}
-          public void onRepeatModeChanged(int m){repeat=m;}
-          public void onSessionReady(){ try{shuffle=compat.getShuffleMode();repeat=compat.getRepeatMode();}catch(Exception e){} } });
+        compat.registerCallback(cb);
       }catch(Exception e){compat=null;} }
     return compat; }
   static boolean capableShuffle(){ try{ android.media.session.PlaybackState s=Listener.player.getPlaybackState();

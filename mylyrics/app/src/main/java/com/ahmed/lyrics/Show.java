@@ -5,7 +5,7 @@ public class Show extends Activity implements Runnable {
   final Handler h=new Handler(Looper.getMainLooper()); GestureDetector taps; boolean on; Stage stage;
   /** Current line with already-sung words lit (when word timings exist). */
   static SpannableString fill(Lyrics.Line l,long pos){
-    if(l==null||l.s==null||l.s.isEmpty()||l.w==null)return new SpannableString("• • •");
+    if(l==null||l.s==null||l.s.isEmpty())return new SpannableString("• • •"); if(l.w==null)return new SpannableString(l.s);
     String[] words=l.s.trim().split("\\s+"); if(words.length!=l.w.length||words.length==0)return new SpannableString(l.s);
     SpannableStringBuilder b=new SpannableStringBuilder();
     for(int k=0;k<words.length;k++){ if(k>0)b.append(' '); int st=b.length(); b.append(words[k]);
