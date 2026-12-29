@@ -64,16 +64,14 @@ class Aligner {
       if(todo.isEmpty()){ status(c,"All songs already word-timed ✓","",0,songs.size(),""); return; }
       env=OrtEnvironment.getEnvironment();
       OrtSession.SessionOptions opt=new OrtSession.SessionOptions();
-      try{ opt.setIntraOpNumThreads(Math.min(4,Math.max(1,Runtime.getRuntime().availableProcessors()))); }catch(Exception e){}
-      String demucsErr="";
-      try{ demucs=env.createSession(find(c,MODELS[0]).getAbsolutePath(),opt); }catch(Exception e){ demucs=null; demucsErr=shortErr(e); }
+      try{ opt.setIntraOpNumThreads(2); }catch(Exception e){}
       try{ mms=env.createSession(find(c,MODELS[1]).getAbsolutePath(),opt); }
-      catch(Exception e){ status(c,"Could not load mms.onnx — see below","",0,todo.size(),"mms.onnx: "+shortErr(e)+(demucsErr.isEmpty()?"":" · htdemucs.onnx: "+demucsErr)); return; }
+      catch(Exception e){ status(c,"Could not load mms.onnx — see below","",0,todo.size(),"mms.onnx: "+shortErr(e)); return; }
       int done=0;
       for(String[] s:todo){ if(stop)break;
         long dur=Long.parseLong(s[3]);
         status(c,"Aligning while charging…",s[0],done,todo.size(),"");
-        try{ if(processSong(c,env,demucs,mms,s[0],s[1],s[2],dur))done++; }
+        try{ if(processSong(c,env,mms,s[0],s[1],s[2],dur))done++; }
         catch(Throwable e){ status(c,"Aligning while charging…",s[0],done,todo.size(),s[0]+": "+shortErr(e)); }
         }
       status(c,stop?"Stopped":"Finished ✓  "+done+" of "+todo.size()+" songs word-timed","",done,todo.size(),"");
@@ -98,17 +96,24 @@ class Aligner {
     File aside=Audio.lrc(path,title,artist); String s=read(aside); if(!Lyrics.parse(s).isEmpty())return s;
     if(fetch){ String net=Lyrics.get(c,title,artist,dur); if(!Lyrics.parse(net).isEmpty())return net; }
     return null; }
-  static boolean processSong(Context c,OrtEnvironment env,OrtSession demucs,OrtSession mms,String title,String artist,String path,long dur)throws Exception{
+  static boolean processSong(Context c,OrtEnvironment env,OrtSession mms,String title,String artist,String path,long dur)throws Exception{
+    if(dur>540000)return false; // very long files are skipped: aligning them would need too much memory
     String text=lyricsText(c,title,artist,path,dur,true); if(text==null)return false;
     List<Lyrics.Line> lines=Lyrics.parse(text); if(lines.isEmpty())return false;
     float[] mono44=decode44(path); if(mono44==null||mono44.length<44100)return false;
     float[] vocals=mono44;
-    if(demucs!=null){ try{ vocals=demucsRun(env,demucs,mono44); }catch(Exception e){ vocals=mono44; } }
+    OrtSession demucs=null;
+    try{ OrtSession.SessionOptions dopt=new OrtSession.SessionOptions(); dopt.setIntraOpNumThreads(2);
+      demucs=env.createSession(find(c,MODELS[0]).getAbsolutePath(),dopt);
+      try{ vocals=demucsRun(env,demucs,mono44); }catch(Exception e){ vocals=mono44; }
+    }catch(Exception e){ vocals=mono44; }
+    finally{ try{if(demucs!=null)demucs.close();}catch(Exception e){} }
+    mono44=null; // free the mix before the (large) alignment step; only the vocals are needed now
     if(stop)return false;
-    float[] voc16=resample(vocals,44100,16000);
+    float[] voc16=resample(vocals,44100,16000); vocals=null;
     Map<String,Integer> vocab=readVocab(read(find(c,MODELS[2])));
     if(vocab.isEmpty())throw new IllegalStateException("vocab");
-    long[][] wt=mmsAlign(env,mms,voc16,lines,vocab,dur);
+    long[][] wt=mmsAlign(env,mms,voc16,lines,vocab,dur); voc16=null;
     if(wt==null)throw new IllegalStateException("mms");
     StringBuilder out=new StringBuilder();
     for(int i=0;i<lines.size();i++){ Lyrics.Line l=lines.get(i);
@@ -131,7 +136,8 @@ class Aligner {
       int rate=f.getInteger(MediaFormat.KEY_SAMPLE_RATE),ch=Math.max(1,f.getInteger(MediaFormat.KEY_CHANNEL_COUNT));
       m=MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)); m.configure(f,null,null,0); m.start();
       MediaCodec.BufferInfo info=new MediaCodec.BufferInfo(); boolean in=false; int idle=0;
-      float[] buf=new float[1<<19]; int n=0;
+      int cap=1<<19; try{ if(f.containsKey(MediaFormat.KEY_DURATION)){ long want=(long)(f.getLong(MediaFormat.KEY_DURATION)/1000000.0*rate*1.05)+rate; if(want>cap)cap=(int)Math.min((long)rate*540,want); } }catch(Exception e){}
+      float[] buf=new float[cap]; int n=0;
       while(idle<400){ if(!in){int i=m.dequeueInputBuffer(5000); if(i>=0){int s=x.readSampleData(m.getInputBuffer(i),0);
           if(s<0){m.queueInputBuffer(i,0,0,0,MediaCodec.BUFFER_FLAG_END_OF_STREAM);in=true;} else{m.queueInputBuffer(i,0,s,x.getSampleTime(),0);x.advance();}}}
         int o=m.dequeueOutputBuffer(info,5000);
@@ -141,7 +147,7 @@ class Aligner {
         for(int i=0;i+ch<=info.size/2;i+=ch){ float v=0; for(int k=0;k<ch;k++)v+=pb.get(i+k);
           if(n>=buf.length)buf=Arrays.copyOf(buf,buf.length*2); buf[n++]=v/(ch*32768f); }
         m.releaseOutputBuffer(o,false); if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)break;
-        if(n>44100*720)break; }
+        if(n>rate*540)break; }
       return resample(Arrays.copyOf(buf,n),rate,44100);
     }finally{ if(m!=null)m.release(); x.release(); } }
   static float[] resample(float[] in,int from,int to){ if(in==null||in.length==0||from==to)return in;
@@ -157,7 +163,7 @@ class Aligner {
       try{ return demucsSegs(env,ses,name,mono,ch,seg); }catch(InterruptedException e){ throw e; }catch(Exception e){ last=e; } }
     throw last==null?new IllegalStateException("demucs"):last; }
   static float[] demucsSegs(OrtEnvironment env,OrtSession ses,String name,float[] mono,int ch,int seg)throws Exception{
-    int hop=seg>88200?seg-44100:seg; float[] out=new float[mono.length],wsum=new float[mono.length];
+    int hop=seg>88200?seg-44100:seg; float[] out=new float[mono.length];
     for(int start=0;;start+=hop){ if(stop)throw new InterruptedException();
       int end=Math.min(mono.length,start+seg);
       float[] input=new float[ch*seg];
@@ -165,10 +171,11 @@ class Aligner {
       float[] src;
       try(OnnxTensor tensor=OnnxTensor.createTensor(env,FloatBuffer.wrap(input),new long[]{1,ch,seg})){
         try(OrtSession.Result r=ses.run(Collections.singletonMap(name,tensor))){ src=extractVocals(r.get(0).getValue(),seg); } }
-      for(int i=0;i<seg&&start+i<mono.length;i++){ float w=Math.min(1f,Math.min(i,seg-1-i)/22050f); if(w<0.02f)w=0.02f;
-        out[start+i]+=src[i]*w; wsum[start+i]+=w; }
+      int fade=seg-hop;
+      for(int i=0;i<seg&&start+i<mono.length;i++){ float w=1f;
+        if(fade>0){ if(start>0&&i<fade)w=Math.min(w,i/(float)fade); if(end<mono.length&&i>=seg-fade)w=Math.min(w,(seg-1-i)/(float)fade); }
+        out[start+i]+=src[i]*w; }
       if(end>=mono.length)break; }
-    for(int i=0;i<out.length;i++)if(wsum[i]>1e-6f)out[i]/=wsum[i];
     return out; }
   static float[] extractVocals(Object o,int seg)throws Exception{
     List<float[]> cands=new ArrayList<>();
@@ -234,13 +241,15 @@ class Aligner {
         wordLine.add(new int[]{li,gw,firstIdx,wi}); gw++; } }
     if(exp.isEmpty())return null;
     int E=exp.size(),D=decId.size();
-    float[][] dp=new float[E+1][D+1]; byte[][] bt=new byte[E+1][D+1];
-    for(int i=1;i<=E;i++){dp[i][0]=dp[i-1][0]+0.9f;bt[i][0]=1;}
-    for(int j=1;j<=D;j++){dp[0][j]=dp[0][j-1]+0.45f;bt[0][j]=2;}
-    for(int i=1;i<=E;i++)for(int j=1;j<=D;j++){
-      float sub=exp.get(i-1).equals(decId.get(j-1))?0:1.3f;
-      float dg=dp[i-1][j-1]+sub, up=dp[i-1][j]+0.9f, lf=dp[i][j-1]+0.45f;
-      if(dg<=up&&dg<=lf){dp[i][j]=dg;bt[i][j]=0;} else if(up<=lf){dp[i][j]=up;bt[i][j]=1;} else {dp[i][j]=lf;bt[i][j]=2;} }
+    if((long)E*D>25000000L)throw new IllegalStateException("alignment too large");
+    byte[][] bt=new byte[E+1][D+1];
+    float[] prevR=new float[D+1],curR=new float[D+1];
+    for(int j=1;j<=D;j++){prevR[j]=prevR[j-1]+0.45f;bt[0][j]=2;}
+    for(int i=1;i<=E;i++){ curR[0]=prevR[0]+0.9f; bt[i][0]=1;
+      for(int j=1;j<=D;j++){ float sub=exp.get(i-1).equals(decId.get(j-1))?0:1.3f;
+        float dg=prevR[j-1]+sub, up=prevR[j]+0.9f, lf=curR[j-1]+0.45f;
+        if(dg<=up&&dg<=lf){curR[j]=dg;bt[i][j]=0;} else if(up<=lf){curR[j]=up;bt[i][j]=1;} else {curR[j]=lf;bt[i][j]=2;} }
+      float[] tmp=prevR; prevR=curR; curR=tmp; }
     long[] expTime=new long[E]; boolean[] has=new boolean[E];
     int i=E,j=D;
     while(i>0||j>0){ byte b=bt[i][j];
