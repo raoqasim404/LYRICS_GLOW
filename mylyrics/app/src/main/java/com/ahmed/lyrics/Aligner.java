@@ -24,17 +24,25 @@ class Aligner {
     return out; }
   static File find(Context c,String name){ for(File d:dirs(c)){ File f=new File(d,name); if(f.isFile())return f; } return null; }
   static boolean ready(Context c){ for(String m:MODELS)if(find(c,m)==null)return false; return true; }
+  static String sizeOf(long n){ if(n<1024)return n+" B"; if(n<1048576)return (n/1024)+" KB"; return String.format(Locale.US,"%.1f MB",n/1048576.0); }
+  static String head(File f){ try{ byte[] b=new byte[256]; int n; try(InputStream in=new FileInputStream(f)){ n=in.read(b); } return n>0?new String(b,0,n,"UTF-8"):""; }catch(Exception e){ return ""; } }
   static String report(Context c){ StringBuilder b=new StringBuilder();
     for(String m:MODELS){ File f=find(c,m); b.append(f==null?"✗ ":f.length()>0?"✓ ":"✗ (empty) ").append(m);
-      if(f!=null)b.append("  ·  ").append(f.length()/1048576).append(" MB"); b.append('\n'); }
-    b.append("\nDownload all three from huggingface.co → Mes51/potlyrics-align, then put them in Download/MyLyricsModels (or Download itself).");
+      if(f!=null){ b.append("  ·  ").append(sizeOf(f.length())).append("  ·  ").append(f.getParentFile().getName());
+        String h=head(f);
+        if(h.startsWith("version https://git-lfs"))b.append("\n   ⚠ This is a Git LFS pointer file, not the real model. Re-download it from the repo page (open the file, then tap Download).");
+        else if(h.contains("<!DOCTYPE")||h.contains("<html"))b.append("\n   ⚠ This looks like a web page, not the model file. Re-download it from the repo page (open the file, then tap Download).");
+        else if(m.endsWith(".onnx")&&f.length()<1000000)b.append("\n   ⚠ Suspiciously small for a model file — likely a pointer/stub. Re-download the real file from the repo page."); }
+      b.append('\n'); }
+    b.append("\nDownload all three from huggingface.co → Mes51/potlyrics-align (open each file, then tap Download), then put them in Download/MyLyricsModels (or Download itself).");
     return b.toString(); }
   static void status(Context c,String s,String cur,int done,int total,String err){
     c.getSharedPreferences("align",0).edit().putString("status",s).putString("current",cur==null?"":cur)
       .putInt("done",done).putInt("total",total).putString("error",err==null?"":err).putLong("updated",System.currentTimeMillis()).apply(); }
+  static String shortErr(Throwable e){ String m=e.getMessage(); String s=e.getClass().getSimpleName()+(m==null?"":": "+m.replace('\n',' ')); return s.length()>220?s.substring(0,220)+"…":s; }
   static void startAsync(Context c,Runnable done){ if(!running.compareAndSet(false,true)){ if(done!=null)done.run(); return; } stop=false;
     ex.execute(new Runnable(){public void run(){ try{ processQueue(c.getApplicationContext()); }
-      catch(Throwable e){ try{status(c,"Stopped with an error","",0,0,e.getClass().getSimpleName());}catch(Exception ignored){} }
+      catch(Throwable e){ try{status(c,"Stopped with an error","",0,0,shortErr(e));}catch(Exception ignored){} }
       finally{ running.set(false); if(done!=null)done.run(); } }}); }
   static void startNow(Context c){ startAsync(c,null); }
 
@@ -57,17 +65,19 @@ class Aligner {
       env=OrtEnvironment.getEnvironment();
       OrtSession.SessionOptions opt=new OrtSession.SessionOptions();
       try{ opt.setIntraOpNumThreads(Math.min(4,Math.max(1,Runtime.getRuntime().availableProcessors()))); }catch(Exception e){}
-      try{ demucs=env.createSession(find(c,MODELS[0]).getAbsolutePath(),opt); }catch(Exception e){ demucs=null; }
-      mms=env.createSession(find(c,MODELS[1]).getAbsolutePath(),opt);
+      String demucsErr="";
+      try{ demucs=env.createSession(find(c,MODELS[0]).getAbsolutePath(),opt); }catch(Exception e){ demucs=null; demucsErr=shortErr(e); }
+      try{ mms=env.createSession(find(c,MODELS[1]).getAbsolutePath(),opt); }
+      catch(Exception e){ status(c,"Could not load mms.onnx — see below","",0,todo.size(),"mms.onnx: "+shortErr(e)+(demucsErr.isEmpty()?"":" · htdemucs.onnx: "+demucsErr)); return; }
       int done=0;
       for(String[] s:todo){ if(stop)break;
         long dur=Long.parseLong(s[3]);
         status(c,"Aligning while charging…",s[0],done,todo.size(),"");
         try{ if(processSong(c,env,demucs,mms,s[0],s[1],s[2],dur))done++; }
-        catch(Throwable e){ status(c,"Aligning while charging…",s[0],done,todo.size(),s[0]+": "+e.getClass().getSimpleName()); }
+        catch(Throwable e){ status(c,"Aligning while charging…",s[0],done,todo.size(),s[0]+": "+shortErr(e)); }
         }
       status(c,stop?"Stopped":"Finished ✓  "+done+" of "+todo.size()+" songs word-timed","",done,todo.size(),"");
-    }catch(Throwable e){ status(c,"Aligner stopped: "+e.getClass().getSimpleName(),"",0,0,""); }
+    }catch(Throwable e){ status(c,"Aligner stopped — details below","",0,0,shortErr(e)); }
     finally{ try{if(demucs!=null)demucs.close();}catch(Exception e){} try{if(mms!=null)mms.close();}catch(Exception e){}
       try{if(wl!=null&&wl.isHeld())wl.release();}catch(Exception e){} }
   }
