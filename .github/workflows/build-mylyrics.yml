@@ -1,0 +1,100 @@
+name: Build MyLyrics 4.6
+
+on:
+  push:
+    paths:
+      - 'mylyrics/**'
+      - '.github/workflows/build-mylyrics.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found at $SDKMANAGER - downloading cmdline-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+            curl -sL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
+            cp -r /tmp/cmdtools-extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install Gradle 8.7
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      - name: Build MyLyrics 4.6 (signed with the original MyLyrics key)
+        run: |
+          set +e
+          cd mylyrics
+          gradle --no-daemon assembleRelease > /tmp/build.log 2>&1
+          code=$?
+          echo "gradle exit code: $code"
+          {
+            echo '## Gradle output (tail)'
+            echo '```'
+            tail -150 /tmp/build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -nE "error:|symbol:|location:|\\.java:[0-9]+:|FAILED|FAILURE|What went wrong|Could not resolve|Execution failed|incompatible|required:|found:" /tmp/build.log | head -80 | while IFS= read -r line; do echo "::error::$line"; done
+          exit $code
+
+      - name: Collect and verify APK
+        run: |
+          mkdir -p dist
+          cp mylyrics/app/build/outputs/apk/release/app-release.apk dist/MyLyrics-4.6.apk
+          (cd dist && sha256sum MyLyrics-4.6.apk | tee SHA256SUMS.txt)
+          ls -lh dist
+          AAPT2="$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$AAPT2" dump badging dist/MyLyrics-4.6.apk > /tmp/badging.txt 2>&1 || true
+          grep -E "^(package:|sdkVersion|targetSdkVersion|uses-permission|application-label|launchable-activity)" /tmp/badging.txt | head -40 | while IFS= read -r line; do echo "::warning::APK $line"; done
+          grep -q "versionCode='100'" /tmp/badging.txt || { echo "::error::versionCode is not 100"; exit 1; }
+          grep -q "versionName='4.6'" /tmp/badging.txt || { echo "::error::versionName is not 4.6"; exit 1; }
+          grep -q "name='com.ahmed.lyrics'" /tmp/badging.txt || { echo "::error::package is not com.ahmed.lyrics"; exit 1; }
+          APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs dist/MyLyrics-4.6.apk > /tmp/certs.txt 2>&1 || true
+          cat /tmp/certs.txt
+          grep -qi "e040c85b" /tmp/certs.txt || { echo "::error::signing certificate does not match the original MyLyrics key"; exit 1; }
+          echo "::warning::Signed with the original MyLyrics key (updates over 4.4 without uninstalling)"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyLyrics-4.6
+          path: dist/*
+
+      - name: Publish to GitHub Release mylyrics-4.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="MyLyrics 4.6 — signed with the original MyLyrics key, so it installs as an update over 4.4 (no uninstall needed). 22 looks: the original 12 plus FINAL 10 live templates (Gotham Spires, Rose Requiem, First-Person Meadow, Sepia Drift, Split Frame, Commuter, Golden Cassette, Midnight Collage, Ghost Lyrics, Sketchbook), each with the same working deck (play/pause, previous, next, draggable timeline, volume, favourite, shuffle/repeat), automatic cover-art download, and word-by-word lyric highlighting. Swipe sideways on the full-screen lyrics to change look."
+          if gh release view mylyrics-4.6 >/dev/null 2>&1; then
+            gh release upload mylyrics-4.6 dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt --clobber
+            gh release edit mylyrics-4.6 --title "MyLyrics 4.6" --notes "$NOTES"
+          else
+            gh release create mylyrics-4.6 dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt --title "MyLyrics 4.6" --notes "$NOTES"
+          fi
