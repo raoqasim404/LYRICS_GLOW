@@ -10,7 +10,7 @@ public class More extends Activity {
   void label(){bt.setText("Bluetooth delay: "+delay()+" ms");}
   void say(final String s){runOnUiThread(new Runnable(){public void run(){Toast.makeText(More.this,s,1).show();}});}
   void act(int k){
-    if(k==6){getSharedPreferences("cfg",0).edit().putBoolean("pill2",!Island.enabled(this)).apply(); Island.hide(this); recreate();} else if(k==7)startActivity(new Intent(this,SyncStatus.class)); else if(k==1)choose(); else if(k==2||k==3){getSharedPreferences("cfg",0).edit().putLong("bt",Math.max(0,Math.min(600,delay()+(k==2?50:-50)))).apply();label();}
+    if(k==6){getSharedPreferences("cfg",0).edit().putBoolean("pill2",!Island.enabled(this)).apply(); Island.hide(this); recreate();} else if(k==7)startActivity(new android.content.Intent(this,SyncStatus.class)); else if(k==1)choose(); else if(k==2||k==3){getSharedPreferences("cfg",0).edit().putLong("bt",Math.max(0,Math.min(600,delay()+(k==2?50:-50)))).apply();label();}
     else backup(k==4); }
   void backup(boolean save){
     File z=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"MyLyrics-backup.zip");
