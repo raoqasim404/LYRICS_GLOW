@@ -1,0 +1,2 @@
+9a20b02f8842259c7178dcb0327e648a0dc8541f76a2f8c9992f948e02bf2b0f  LyricsGlow-release.apk
+cec993de0c7063fc7fc8dff43549ac5bb241a4b231b5844fdedbb3e015faba4c  LyricsGlow.apk
