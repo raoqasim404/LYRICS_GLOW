@@ -66,8 +66,9 @@ jobs:
       - name: Collect and verify APK
         run: |
           mkdir -p dist
-          cp mylyrics/app/build/outputs/apk/release/app-release.apk dist/MyLyrics-4.6.apk
-          (cd dist && sha256sum MyLyrics-4.6.apk | tee SHA256SUMS.txt)
+          cp mylyrics/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/MyLyrics-4.6.apk
+          cp mylyrics/app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/MyLyrics-4.6-32bit.apk || true
+          (cd dist && sha256sum *.apk | tee SHA256SUMS.txt)
           ls -lh dist
           AAPT2="$ANDROID_HOME/build-tools/34.0.0/aapt2"
           "$AAPT2" dump badging dist/MyLyrics-4.6.apk > /tmp/badging.txt 2>&1 || true
@@ -93,8 +94,8 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout --orphan mylyrics-apk
           git rm -rf . > /dev/null 2>&1 || true
-          cp dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt .
-          git add MyLyrics-4.6.apk SHA256SUMS.txt
+          cp dist/* .
+          git add MyLyrics-4.6.apk MyLyrics-4.6-32bit.apk SHA256SUMS.txt
           git commit -q -m "MyLyrics 4.6 APK build ${{ github.sha }}"
           git push -f origin mylyrics-apk
           echo "::notice::APK published to branch mylyrics-apk"
@@ -105,8 +106,8 @@ jobs:
         run: |
           NOTES="MyLyrics 4.6 — signed with the original MyLyrics key, so it installs as an update over 4.4 (no uninstall needed). 22 looks: the original 12 plus FINAL 10 live templates (Gotham Spires, Rose Requiem, First-Person Meadow, Sepia Drift, Split Frame, Commuter, Golden Cassette, Midnight Collage, Ghost Lyrics, Sketchbook), each with the same working deck (play/pause, previous, next, draggable timeline, volume, favourite, shuffle/repeat), automatic cover-art download, and word-by-word lyric highlighting. Swipe sideways on the full-screen lyrics to change look."
           if gh release view mylyrics-4.6 >/dev/null 2>&1; then
-            gh release upload mylyrics-4.6 dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt --clobber
+            gh release upload mylyrics-4.6 dist/MyLyrics-4.6.apk dist/MyLyrics-4.6-32bit.apk dist/SHA256SUMS.txt --clobber
             gh release edit mylyrics-4.6 --title "MyLyrics 4.6" --notes "$NOTES"
           else
-            gh release create mylyrics-4.6 dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt --title "MyLyrics 4.6" --notes "$NOTES"
+            gh release create mylyrics-4.6 dist/MyLyrics-4.6.apk dist/MyLyrics-4.6-32bit.apk dist/SHA256SUMS.txt --title "MyLyrics 4.6" --notes "$NOTES"
           fi
