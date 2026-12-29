@@ -3,7 +3,7 @@ import android.content.Context; import android.database.Cursor; import android.m
 import android.provider.MediaStore;
 import ai.onnxruntime.*;
 import java.io.*; import java.nio.*; import java.nio.file.*; import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicBoolean; import java.util.concurrent.*;
 import org.json.*;
 /** Automatic word-by-word alignment. The user downloads htdemucs.onnx, mms.onnx and
  *  mms_vocab.json once (Mes51/potlyrics-align); after that this runs by itself while the
