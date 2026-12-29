@@ -128,11 +128,11 @@ class Aligner {
         if(o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){rate=m.getOutputFormat().getInteger(MediaFormat.KEY_SAMPLE_RATE);ch=Math.max(1,m.getOutputFormat().getInteger(MediaFormat.KEY_CHANNEL_COUNT));}
         if(o<0){idle++;continue;} idle=0;
         ShortBuffer pb=m.getOutputBuffer(o).order(ByteOrder.nativeOrder()).asShortBuffer();
-        for(int i=0;i+ch<=info.size/2;i+=ch){ float v=0; for(int k=0;k<ch;k++)v+=pb.get(i+k); buf.add(v/(ch*32768f)); }
+        for(int i=0;i+ch<=info.size/2;i+=ch){ float v=0; for(int k=0;k<ch;k++)v+=pb.get(i+k);
+          if(n>=buf.length)buf=Arrays.copyOf(buf,buf.length*2); buf[n++]=v/(ch*32768f); }
         m.releaseOutputBuffer(o,false); if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)break;
-        if(buf.size()>44100*720)break; }
-      float[] mono=new float[buf.size()]; for(int i=0;i<mono.length;i++)mono[i]=buf.get(i);
-      return resample(mono,rate,44100);
+        if(n>44100*720)break; }
+      return resample(Arrays.copyOf(buf,n),rate,44100);
     }finally{ if(m!=null)m.release(); x.release(); } }
   static float[] resample(float[] in,int from,int to){ if(in==null||in.length==0||from==to)return in;
     int n=Math.max(1,(int)((long)in.length*to/from)); float[] out=new float[n]; double step=(double)from/to;
