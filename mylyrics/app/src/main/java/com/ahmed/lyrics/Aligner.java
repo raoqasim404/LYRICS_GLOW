@@ -224,7 +224,7 @@ class Aligner {
           Integer id=vocab.get(String.valueOf(ch)); if(id==null)continue;
           if(firstTok){firstIdx=exp.size();firstTok=false;}
           exp.add(id);expWord.add(gw);expSep.add(0); }
-        wordLine.add(new int[]{li,gw,firstIdx}); gw++; } }
+        wordLine.add(new int[]{li,gw,firstIdx,wi}); gw++; } }
     if(exp.isEmpty())return null;
     int E=exp.size(),D=decId.size();
     float[][] dp=new float[E+1][D+1]; byte[][] bt=new byte[E+1][D+1];
