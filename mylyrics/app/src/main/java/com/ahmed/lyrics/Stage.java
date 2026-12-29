@@ -261,10 +261,10 @@ class Stage extends View {
     Context ctx=getContext();
     int sh=Deck.shuffleMode(ctx), rp=Deck.repeatMode(ctx);
     int idle=0xB8FFFFFF;
-    iconShuffle(c,mid-2*u,ty,13*d,sh==androidx.media.session.PlaybackStateCompat.SHUFFLE_MODE_ALL||sh==androidx.media.session.PlaybackStateCompat.SHUFFLE_MODE_GROUP?acc:idle);
+    iconShuffle(c,mid-2*u,ty,13*d,sh==android.support.v4.media.session.PlaybackStateCompat.SHUFFLE_MODE_ALL||sh==android.support.v4.media.session.PlaybackStateCompat.SHUFFLE_MODE_GROUP?acc:idle);
     iconSkip(c,mid-u,ty,11*d,-1,0xFFFFFFFF);
     iconSkip(c,mid+u,ty,11*d,1,0xFFFFFFFF);
-    iconRepeat(c,mid+2*u,ty,13*d,rp==androidx.media.session.PlaybackStateCompat.REPEAT_MODE_NONE?idle:acc,rp==androidx.media.session.PlaybackStateCompat.REPEAT_MODE_ONE);
+    iconRepeat(c,mid+2*u,ty,13*d,rp==android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_NONE?idle:acc,rp==android.support.v4.media.session.PlaybackStateCompat.REPEAT_MODE_ONE);
     p.setColor(0xFFFFFFFF); p.setAlpha(255); c.drawCircle(mid,ty,27*d,p);
     p.setColor(0xFF14141C);
     if(Listener.playing()){c.drawRect(mid-8*d,ty-10*d,mid-3*d,ty+10*d,p);c.drawRect(mid+3*d,ty-10*d,mid+8*d,ty+10*d,p);}

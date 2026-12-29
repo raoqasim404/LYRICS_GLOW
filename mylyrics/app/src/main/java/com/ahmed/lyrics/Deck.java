@@ -1,6 +1,6 @@
 package com.ahmed.lyrics;
 import android.content.Context; import android.media.AudioManager; import android.media.session.MediaController;
-import androidx.media.session.MediaControllerCompat; import androidx.media.session.PlaybackStateCompat;
+import android.support.v4.media.session.MediaControllerCompat; import android.support.v4.media.session.PlaybackStateCompat;
 import java.util.*;
 /** Uniform player-deck state: shuffle/repeat via MediaControllerCompat (the platform
  *  MediaController has no shuffle/repeat mode), volume via AudioManager, favourites locally. */
@@ -11,7 +11,7 @@ class Deck {
     MediaController p=Listener.player; if(p==null)return null;
     Object t=p.getSessionToken();
     if(compat==null||!t.equals(token)){ token=t; shuffle=-1; repeat=-1;
-      try{ compat=new MediaControllerCompat(c.getApplicationContext(),androidx.media.session.MediaSessionCompat.Token.fromToken(t));
+      try{ compat=new MediaControllerCompat(c.getApplicationContext(),android.support.v4.media.session.MediaSessionCompat.Token.fromToken(t));
         compat.registerCallback(new MediaControllerCompat.Callback(){
           public void onShuffleModeChanged(int m){shuffle=m;}
           public void onRepeatModeChanged(int m){repeat=m;}
