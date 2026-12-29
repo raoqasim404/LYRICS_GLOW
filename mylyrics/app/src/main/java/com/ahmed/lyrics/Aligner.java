@@ -142,7 +142,7 @@ class Aligner {
   // ---------- HTDemucs ----------
   static float[] demucsRun(OrtEnvironment env,OrtSession ses,float[] mono)throws Exception{
     String name=ses.getInputNames().iterator().next();
-    long[] shape=null; try{ shape=ses.getInputInfo().get(name).getShape(); }catch(Exception e){}
+    long[] shape=null; try{ shape=((TensorInfo)ses.getInputInfo().get(name)).getShape(); }catch(Exception e){}
     int seg=44100*8, knownCh=0;
     if(shape!=null&&shape.length>=3){ if(shape[1]>0)knownCh=(int)shape[1]; if(shape[2]>44000)seg=(int)shape[2]; }
     int[] tries=knownCh>0?new int[]{knownCh}:new int[]{2,1};
