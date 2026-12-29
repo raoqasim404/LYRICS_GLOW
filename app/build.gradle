@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+}
+
+// LyricsGlow - original clean-room lyrics app. Zero third-party dependencies:
+// everything is built on the Android platform API only (no AndroidX, no Compose),
+// which keeps the APK tiny (~1-2 MB) and the build bulletproof.
+android {
+    namespace 'com.glowlyrics.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.glowlyrics.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 9
+        versionName '1.8.0'
+    }
+
+    // Fixed release key (signing/lyricsglow.p12) so every update installs
+    // over the previous APK. signing.properties holds the credentials;
+    // if it is missing, fall back to the debug key.
+    def signingPropsFile = rootProject.file('signing.properties')
+    if (signingPropsFile.exists()) {
+        def signingProps = new Properties()
+        signingProps.load(new FileInputStream(signingPropsFile))
+        signingConfigs {
+            release {
+                storeFile rootProject.file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.findByName('release') ?: signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
