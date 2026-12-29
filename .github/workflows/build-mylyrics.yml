@@ -87,6 +87,18 @@ jobs:
           name: MyLyrics-4.6
           path: dist/*
 
+      - name: Publish APK to download branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan mylyrics-apk
+          git rm -rf . > /dev/null 2>&1 || true
+          cp dist/MyLyrics-4.6.apk dist/SHA256SUMS.txt .
+          git add MyLyrics-4.6.apk SHA256SUMS.txt
+          git commit -q -m "MyLyrics 4.6 APK build ${{ github.sha }}"
+          git push -f origin mylyrics-apk
+          echo "::notice::APK published to branch mylyrics-apk"
+
       - name: Publish to GitHub Release mylyrics-4.6
         env:
           GH_TOKEN: ${{ github.token }}
